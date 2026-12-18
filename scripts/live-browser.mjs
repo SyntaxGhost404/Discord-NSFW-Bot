@@ -15,6 +15,20 @@ let resized = false;
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 760 }, reducedMotion: 'reduce' });
   page.setDefaultTimeout(30_000);
+  // This is a fresh, temporary browser context. Compare the clipboard inside
+  // it so no real titles, paths, stream URLs or clipboard text enter logs.
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: target.origin });
+  const saved = [];
+  async function bookmark(kind) {
+    const address = new URL(page.url());
+    assert.ok(address.origin === target.origin && address.pathname.startsWith('/' + kind + '/'));
+    await page.locator('.copy-link').click();
+    await page.locator('.copy-link[data-feedback=copied]').waitFor();
+    assert.ok(await page.evaluate(async () => await navigator.clipboard.readText() === location.href));
+    await page.locator('.save-item[aria-pressed=false]').click();
+    await page.locator('.save-item[aria-pressed=true]').waitFor();
+    saved.push(address.pathname);
+  }
   page.on('pageerror', () => { errors += 1; });
   // Chrome can reject an opaque HTML error response before an <img> or
   // video receives a response event. Inspect status and blocked reason only.
@@ -69,6 +83,7 @@ try {
   await card.click();
   await page.locator('button.photo').first().waitFor();
   results.photo = await inspectImage('button.photo');
+  await bookmark('album');
   await page.locator('.detail-bar .detail-back').click();
   await page.locator('.detail').waitFor({ state: 'detached' });
   await page.goto(new URL('/?sort=videos', target).href, { waitUntil: 'domcontentloaded' });
@@ -83,6 +98,18 @@ try {
     return player?.videoWidth ? [player.videoWidth, player.videoHeight]
       : document.querySelector('.stream-actions a') ? 'original link available' : 'no stream';
   });
+  await bookmark('video');
+  await page.goto(new URL('/saved', target).href, { waitUntil: 'domcontentloaded' });
+  const paths = () => page.locator('.saved-feed a.card').evaluateAll((cards) => cards.map((card) => card.pathname));
+  await page.locator('.saved-feed .card').first().waitFor();
+  assert.ok((await paths()).join() === [...saved].reverse().join());
+  await page.getByRole('button', { name: 'Sort', exact: true }).click();
+  await page.getByRole('button', { name: 'First saved', exact: true }).click();
+  await page.locator('.sheet').waitFor({ state: 'detached' });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('.saved-feed .card').first().waitFor();
+  assert.ok((await paths()).join() === saved.join());
+  console.log('Verified wrapper clipboard links, Saved order and reload for an album and a video.');
   console.log('Chrome media results', JSON.stringify(results));
   console.log('Chrome CDN responses', JSON.stringify(Object.fromEntries(Object.entries(statuses).map(([kind, codes]) => [kind, [...codes]]))));
   console.log('Chrome network failures', JSON.stringify([...failures]), 'policy violations', JSON.stringify([...csp]));

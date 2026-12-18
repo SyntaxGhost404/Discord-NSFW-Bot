@@ -47,10 +47,11 @@ async function compareAsset(file) {
   return false;
 }
 
-// On a new hostname the files can become visible at different times. Wait
-// only for the missing files, and always require the original content hash.
+// Edge caches can still return the previous bundle after one successful
+// request. Allow up to 90s of backoff for the mismatches alone. Always
+// require the exact build hash, including for the lazy player.
 let pending = assets;
-for (let attempt = 0; pending.length && attempt < (local ? 1 : 5); attempt += 1) {
+for (let attempt = 0; pending.length && attempt < (local ? 1 : 10); attempt += 1) {
   if (attempt) await delay(attempt * 2000);
   const failed = [];
   for (const file of pending) {

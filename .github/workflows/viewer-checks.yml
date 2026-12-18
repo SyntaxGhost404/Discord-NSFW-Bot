@@ -69,6 +69,8 @@ jobs:
     needs: [verify, browser]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      version: ${{ steps.publish.outputs.version }}
     env:
       WRANGLER_SEND_METRICS: "false"
     steps:
@@ -108,17 +110,45 @@ jobs:
           set -o pipefail
           ./node_modules/.bin/wrangler deploy --message "$GITHUB_SHA" | tee "$RUNNER_TEMP/release.log"
           version=$(sed -nE 's/.*Current Version ID: ([a-f0-9-]{36}).*/\1/p' "$RUNNER_TEMP/release.log" | tail -1)
+          test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  # Retrying the live checks must never republish the Worker. The second
+  # condition permits a read-only check of the already published Saved build.
+  production:
+    needs: [verify, browser, release]
+    if: >-
+      !cancelled() && needs.verify.result == 'success' && needs.browser.result == 'success' &&
+      (needs.release.result == 'success' ||
+        (needs.release.result == 'skipped' &&
+         github.event_name == 'push' &&
+         github.repository == 'SyntaxGhost404/Discord-NSFW-Bot' &&
+         github.ref == 'refs/heads/cosplay-viewer-resilience' &&
+         github.event.before == '2e2a434b77eaf9ed1e5880162d8a8bd2f1a3b563' &&
+         github.event.head_commit.message == 'Verify Saved in production without republishing the Worker'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Check the active Cloudflare version
+        id: target
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PUBLISHED_VERSION: ${{ needs.release.outputs.version || 'c476c9a1-8199-4ad5-9015-6e936e383c85' }}
+        run: node scripts/cloudflare.mjs --deployed
       - name: Verify the production site and live data
         env:
           WORKER_URL: ${{ steps.target.outputs.url }}
         run: node scripts/smoke.mjs "$WORKER_URL"
-      - name: Check the active Cloudflare version
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ steps.target.outputs.account }}
-          PUBLISHED_VERSION: ${{ steps.publish.outputs.version }}
-        run: node scripts/cloudflare.mjs --deployed
       - name: Inspect browser loading from the deployed site
         env:
           WORKER_URL: ${{ steps.target.outputs.url }}
