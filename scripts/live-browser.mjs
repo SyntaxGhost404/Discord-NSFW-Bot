@@ -16,6 +16,30 @@ try {
   const page = await browser.newPage({ viewport: { width: 390, height: 760 }, reducedMotion: 'reduce' });
   page.setDefaultTimeout(30_000);
   page.on('pageerror', () => { errors += 1; });
+  // Chrome can reject an opaque HTML error response before an <img> or
+  // video receives a response event. Inspect status and blocked reason only.
+  const inspector = await page.context().newCDPSession(page);
+  await inspector.send('Network.enable');
+  const kinds = new Map();
+  const failures = new Set();
+  const csp = new Set();
+  await page.exposeFunction('recordPolicyFailure', (directive) => csp.add(directive));
+  await page.addInitScript(() => {
+    addEventListener('securitypolicyviolation', (event) => window.recordPolicyFailure(event.effectiveDirective));
+  });
+  inspector.on('Network.requestWillBeSent', ({ requestId, request }) => {
+    const { hostname, pathname } = new URL(request.url);
+    if (hostname.endsWith('.hentai-cosplay-xxx.com')) kinds.set(requestId, 'image');
+    if (hostname.endsWith('.videos-uploader.com')) kinds.set(requestId, pathname.endsWith('.m3u8') ? 'playlist' : 'poster');
+  });
+  inspector.on('Network.responseReceivedExtraInfo', ({ requestId, statusCode }) => {
+    const kind = kinds.get(requestId);
+    if (kind) statuses[kind].add(statusCode);
+  });
+  inspector.on('Network.loadingFailed', ({ requestId, blockedReason, corsErrorStatus, errorText }) => {
+    const kind = kinds.get(requestId);
+    if (kind) failures.add([kind, blockedReason, corsErrorStatus?.corsError, errorText.match(/net::ERR_[A-Z_0-9]+/)?.[0]].filter(Boolean).join('/'));
+  });
   page.on('request', (request) => {
     if (new URL(request.url()).pathname.includes('/p=')) resized = true;
   });
@@ -61,7 +85,9 @@ try {
   });
   console.log('Chrome media results', JSON.stringify(results));
   console.log('Chrome CDN responses', JSON.stringify(Object.fromEntries(Object.entries(statuses).map(([kind, codes]) => [kind, [...codes]]))));
+  console.log('Chrome network failures', JSON.stringify([...failures]), 'policy violations', JSON.stringify([...csp]));
   console.log('Page errors', errors, 'Resized requests', resized);
+  assert.deepEqual([...csp], []);
   assert.equal(errors, 0);
   assert.equal(resized, false);
 } finally {

@@ -110,7 +110,14 @@ async function live() {
   }
   await check('feed?sort=downloads&range=week', 'weekly');
   await check('feed?page=2', 'next-page');
-  await check('search?q=cosplay', 'search');
+  const beginSearch = Date.now();
+  await check('search?q=cosplay&page=1', 'search');
+  console.log('Search elapsed ms', Date.now() - beginSearch, summary.search);
+  if (summary.search === 'timeout' || summary.search === 'unreachable') {
+    const beginRetry = Date.now();
+    await check('search?q=cosplay&page=1', 'searchRetry');
+    console.log('Search retry elapsed ms', Date.now() - beginRetry, summary.searchRetry);
+  }
   const media = {};
   if (details.album) {
     const album = await check('album/' + details.album.slug, 'album');
