@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { chromium, firefox, webkit } from 'playwright';
 import worker from '../src/worker.js';
+import { playback } from './playback.mjs';
 import { ORIGIN } from '../src/source.js';
 import { IMAGE_HOST, VIDEO_HOST, item, listingPage, storyPage, videoPage } from '../test/helpers/pages.js';
 
@@ -372,4 +373,5 @@ for (const name of target ? [target] : Object.keys(engines)) {
   assert.ok(Object.hasOwn(engines, name), 'Select chromium, firefox or webkit.');
   console.log('Running', name);
   await suite(name);
+  if (name === 'chromium' && process.env.TEST_HLS === '1') await playback(chromium, scenario, stream);
 }
