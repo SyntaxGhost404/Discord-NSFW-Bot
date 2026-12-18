@@ -312,20 +312,32 @@ img {
   display: none;
 }
 
-@media (max-width: 389px) {
+/* Let the labels determine the chip widths. Share the remaining space
+   instead of reserving fixed side padding on narrow screens. */
+.saved-feed .filters {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 420px) {
   .saved-feed .filters {
     gap: 6px;
   }
 
   .saved-feed .chip {
-    padding: 0 9px;
+    flex: 1 0 auto;
+    justify-content: center;
+    min-width: 32px;
+    padding: 0 5px;
     gap: 3px;
   }
 }
 
-@media (max-width: 345px) {
+@media (max-width: 349px) {
+  .saved-feed .filters {
+    gap: 4px;
+  }
+
   .saved-feed .chip {
-    padding: 0 7px;
     font-size: 12px;
   }
 }

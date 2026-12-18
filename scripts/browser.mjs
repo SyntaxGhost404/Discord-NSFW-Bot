@@ -246,10 +246,10 @@ async function savedScenarios(browser, mobile, desktop) {
     assert.deepEqual(await links(page), newest);
     assert.deepEqual(await page.locator('.card img').evaluateAll((imgs) => imgs.map((img) => img.src)), [poster, base + '1.jpg']);
     assert.equal(await page.locator('.badge').count(), 1);
-    for (const width of [320, 375, 430, 844]) {
+    for (const width of [320, 350, 360, 375, 390, 421, 430, 844]) {
       await page.setViewportSize({ width, height: 740 });
       await fit();
-      assert.ok(await page.locator('.filters').evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+      assert.ok(await page.locator('.filters').evaluate((el) => el.scrollWidth <= el.clientWidth + 1), 'Saved filters overflow at ' + width);
     }
     const button = (name) => page.getByRole('button', { name, exact: true });
     await button('Sort').tap();
