@@ -13,11 +13,12 @@ const results = {};
 let errors = 0;
 let resized = false;
 try {
-  const page = await browser.newPage({ viewport: { width: 390, height: 760 }, reducedMotion: 'reduce' });
+  const context = await browser.newContext({ viewport: { width: 390, height: 760 }, reducedMotion: 'reduce' });
+  const page = await context.newPage();
   page.setDefaultTimeout(30_000);
   // This is a fresh, temporary browser context. Compare the clipboard inside
   // it so no real titles, paths, stream URLs or clipboard text enter logs.
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: target.origin });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: target.origin });
   const saved = [];
   async function bookmark(kind) {
     const address = new URL(page.url());
@@ -32,7 +33,7 @@ try {
   page.on('pageerror', () => { errors += 1; });
   // Chrome can reject an opaque HTML error response before an <img> or
   // video receives a response event. Inspect status and blocked reason only.
-  const inspector = await page.context().newCDPSession(page);
+  const inspector = await context.newCDPSession(page);
   await inspector.send('Network.enable');
   const kinds = new Map();
   const failures = new Set();
@@ -86,7 +87,7 @@ try {
   const heading = await page.locator('.detail-meta').textContent();
   assert.ok(listedDate && heading.endsWith(' · ' + listedDate));
   // Check a bare link before bookmarking. A fresh tab has no feed history.
-  const direct = await page.context().newPage();
+  const direct = await context.newPage();
   try {
     await direct.route('**/*', (route) => new URL(route.request().url()).origin === target.origin ? route.continue() : route.abort());
     await direct.goto(page.url(), { waitUntil: 'domcontentloaded' });
@@ -94,6 +95,7 @@ try {
     console.log('Verified a fresh tab shows the same album count and date as the feed.');
   } finally {
     await direct.close();
+    await page.bringToFront();
   }
   results.photo = await inspectImage('button.photo');
   await bookmark('album');
