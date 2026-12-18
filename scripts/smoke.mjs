@@ -1,0 +1,135 @@
+// Verify a built viewer using real HTTP. Local runs stay offline. For the
+// deployed Worker, also exercise the source contract without logging media,
+// album names, search results or signed URLs.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFile, readdir } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import { SORTS } from '../src/source.js';
+
+const target = new URL(process.argv[2] ?? 'http://127.0.0.1:8787');
+const local = ['127.0.0.1', 'localhost'].includes(target.hostname);
+if (!local && (target.protocol !== 'https:' || !/^cosplay-viewer\.[a-z0-9-]+\.workers\.dev$/.test(target.hostname))) {
+  throw new Error('Supply the local preview URL or the deployed cosplay-viewer workers.dev address.');
+}
+
+const request = (path, init = {}) => fetch(new URL(path, target), {
+  redirect: 'error', signal: AbortSignal.timeout(18_000), ...init,
+});
+const digest = (body) => createHash('sha256').update(body).digest('hex');
+const contents = (file) => readFile('public/' + file);
+const expected = digest(await contents('js/app.js'));
+let ready = false;
+for (let attempt = 0; attempt < 24; attempt += 1) {
+  try {
+    const result = await request('/js/app.js', { signal: AbortSignal.timeout(5000) });
+    if (result.ok && digest(new Uint8Array(await result.arrayBuffer())) === expected) {
+      ready = true;
+      break;
+    }
+  } catch {
+    // The local dev process or workers.dev hostname can take time to start.
+  }
+  await delay(2000);
+}
+assert.ok(ready, 'The expected app.js has not reached the target.');
+
+const assets = ['styles.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png',
+  'icon-maskable-512.png', 'vendor/hls.js', 'vendor/hls.worker.js', 'vendor/hls.LICENSE.txt',
+  ...(await readdir('public/js')).filter((name) => name.endsWith('.js')).map((name) => 'js/' + name)];
+for (const file of assets) {
+  const result = await request('/' + file);
+  assert.equal(result.status, 200, file);
+  if (file.endsWith('.js')) assert.match(result.headers.get('Content-Type') ?? '', /javascript/i, file);
+  assert.equal(digest(new Uint8Array(await result.arrayBuffer())), digest(await contents(file)), file + ' differs from the build');
+}
+
+const home = digest(await contents('index.html'));
+for (const path of ['/', '/?sort=downloads&range=week', '/album/viewer-check', '/video/viewer-check']) {
+  const response = await request(path, { headers: { Accept: 'text/html', 'Sec-Fetch-Mode': 'navigate' } });
+  assert.equal(response.status, 200, path);
+  const csp = response.headers.get('Content-Security-Policy') ?? '';
+  assert.match(csp, /script-src 'self';/);
+  assert.match(csp, /media-src blob: https:\/\/\*\.videos-uploader\.com/);
+  assert.equal(response.headers.get('Referrer-Policy'), 'no-referrer');
+  assert.equal(digest(new Uint8Array(await response.arrayBuffer())), home, 'HTML mismatch on ' + path);
+}
+console.log('Verified', assets.length, 'asset hashes, four SPA entry points and response headers.');
+
+for (const [path, method, status] of [
+  ['/api/feed?sort=invalid', 'GET', 400], ['/api/feed?page=0', 'HEAD', 400],
+  ['/api/search?q=', 'GET', 400], ['/api/unknown', 'GET', 404], ['/api/feed', 'POST', 405],
+]) {
+  const response = await request(path, { method });
+  assert.equal(response.status, status, method + ' ' + path);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  assert.match(response.headers.get('Content-Type') ?? '', /application\/json/);
+  if (method === 'HEAD') assert.equal(await response.text(), '');
+  else assert.ok((await response.json()).error);
+}
+console.log('Worker routing, JSON errors, HEAD and method checks passed.');
+
+async function live() {
+  const summary = {};
+  const details = {};
+  const check = async (path, label) => {
+    const response = await request('/api/' + path);
+    assert.match(response.headers.get('Content-Type') ?? '', /application\/json/, label);
+    const body = await response.json();
+    summary[label] = body.error ?? body.state ?? 'ok';
+    return body;
+  };
+  const checkOriginal = (source) => {
+    assert.ok(typeof source === 'string' && source.startsWith('https://') && !source.includes('/p='), 'Expected original media');
+  };
+  for (const sort of Object.keys(SORTS)) {
+    const data = await check('feed?sort=' + sort, sort);
+    for (const item of data.items ?? []) {
+      if (item.cover) {
+        checkOriginal(item.cover.large);
+        assert.ok(item.cover.large === item.cover.small, 'A reduced cover was returned');
+      }
+      if (!details[item.kind]) details[item.kind] = item;
+    }
+  }
+  await check('feed?sort=downloads&range=week', 'weekly');
+  await check('feed?page=2', 'next-page');
+  await check('search?q=cosplay', 'search');
+  const media = {};
+  if (details.album) {
+    const album = await check('album/' + details.album.slug, 'album');
+    if (album.files?.length) {
+      for (const file of album.files) checkOriginal(album.base + file);
+      media.cover = details.album.cover?.large;
+      media.photo = album.base + album.files[0];
+      console.log('Album original filenames verified =', album.files.length);
+    }
+  }
+  if (details.video) {
+    const video = await check('video/' + details.video.slug, 'video');
+    if (video.poster) checkOriginal(video.poster);
+    if (video.stream) checkOriginal(video.stream);
+    media.poster = video.poster;
+    media.playlist = video.stream;
+  }
+  console.log('Live API', JSON.stringify(summary));
+  // CDN policy varies by client location. Check reachability separately
+  // from the deployed Worker, never read or log the media bodies.
+  const availability = {};
+  for (const [kind, source] of Object.entries(media)) {
+    if (!source) continue;
+    const url = new URL(source);
+    assert.ok(/^https:\/\/(?:static|video)\d*\.(?:hentai-cosplay-xxx|videos-uploader)\.com$/.test(url.origin));
+    try {
+      const head = await fetch(url, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(8000) });
+      availability[kind] = head.status;
+    } catch {
+      availability[kind] = 'offline';
+    }
+  }
+  console.log('Direct CDN HEAD from this runner', JSON.stringify(availability));
+  assert.ok(summary.recent === 'ok' && summary.videos === 'ok', 'The live source feeds are unavailable');
+  assert.ok(media.photo && media.playlist, 'The sampled album or video lacks original media');
+}
+
+if (!local) await live();

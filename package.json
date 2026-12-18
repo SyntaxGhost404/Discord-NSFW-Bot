@@ -10,6 +10,7 @@
     "deploy": "wrangler deploy",
     "check": "node scripts/check.mjs",
     "test": "vitest run",
+    "smoke": "node scripts/smoke.mjs",
     "validate": "npm run check && npm test",
     "test:browser": "npm run build && node scripts/browser.mjs"
   },
