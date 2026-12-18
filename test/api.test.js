@@ -13,6 +13,20 @@ afterEach(() => {
 });
 
 describe('viewer request cache', () => {
+  it('caches a valid publication date separately from the album and retries invalid answers', async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(answer({ date: '2026-02-30' }))
+      .mockResolvedValueOnce(answer({ date: '2026-12-18' }))
+      .mockResolvedValueOnce(answer({ files: ['1.webp'], base: 'album/' }));
+    vi.stubGlobal('fetch', fetcher);
+    await expect(api.albumDate('linked')).rejects.toMatchObject({ code: 'unreadable' });
+    const result = api.albumDate('linked');
+    expect(await result).toEqual({ date: '2026-12-18' });
+    expect(api.albumDate('linked')).toBe(result);
+    expect((await api.album('linked')).files).toEqual(['1.webp']);
+    expect(fetcher.mock.calls.map(([path]) => path)).toEqual(['/api/album-date/linked', '/api/album-date/linked', '/api/album/linked']);
+  });
+
   it('shares pending calls and re-fetches when the remaining HTTP lifetime expires', async () => {
     const fetcher = vi.fn(async () => answer(list, 'public, max-age=120', 110));
     vi.stubGlobal('fetch', fetcher);

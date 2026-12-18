@@ -51,6 +51,11 @@ export function albumUrl(slug) {
   return `${ORIGIN}/story/${slug}/`;
 }
 
+// Only the regular album page gives the publication date.
+export function albumPageUrl(slug) {
+  return `${ORIGIN}/image/${slug}/`;
+}
+
 export function videoUrl(slug) {
   return `${ORIGIN}/video/${slug}/`;
 }

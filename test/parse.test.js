@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { cleanText, decodeEntities, parseListing, parseStory, parseVideo } from '../src/parse.js';
-import { IMAGE_HOST, item, listingPage, storyPage, VIDEO_HOST, videoPage } from './helpers/pages.js';
+import { cleanText, decodeEntities, parseAlbumDate, parseListing, parseStory, parseVideo } from '../src/parse.js';
+import { albumPage, IMAGE_HOST, item, listingPage, storyPage, VIDEO_HOST, videoPage } from './helpers/pages.js';
 
 const FOLDER = `${IMAGE_HOST}/upload/20260827/445/454887/`;
 
@@ -96,6 +96,35 @@ describe('parseListing', () => {
   it('counts entries it could not read', () => {
     const unknown = '<li><a href="/gallery/new-markup/"><img src="x"></a></li>';
     expect(parseListing(listingPage({ count: 40, items: [unknown, unknown] }))).toMatchObject({ items: [], found: true, entries: 2, total: 40 });
+  });
+});
+
+describe('parseAlbumDate', () => {
+  const page = 'https://hentai-cosplay-xxx.com/image/demo/';
+  const post = { '@type': 'BlogPosting', url: page, datePublished: '2024-02-29' };
+  const script = (data) => `<SCRIPT nonce="x" TYPE = 'application/ld+json'>${JSON.stringify(data)}</SCRIPT>`;
+
+  it('keeps the source calendar day across midnight, ignoring edit, sidebar and folder dates', () => {
+    for (const stamp of ['2026-12-18T00:04:01+0900', '2026-12-18T23:55:10-08:00', '2026-12-18']) {
+      expect(parseAlbumDate(albumPage(page, stamp), page)).toBe('2026-12-18');
+    }
+  });
+
+  it('isolates the requested post even among unrelated structured data and broken scripts', () => {
+    const head = '<script type="application/ld+json">{</script>' +
+      script({ ...post, url: page + 'related/', datePublished: '2026-01-20' });
+    expect(parseAlbumDate(head + script({ '@graph': [null, post] }), page)).toBe('2024-02-29');
+    expect(parseAlbumDate(script([{ ...post, url: undefined, mainEntityOfPage: { '@id': page } }]), page)).toBe('2024-02-29');
+    expect(parseAlbumDate(script({ ...post, url: page.slice(0, -1) }), page)).toBe('2024-02-29');
+  });
+
+  it('ignores unrelated articles, ordinary scripts, comments and invalid dates', () => {
+    const decoys = script({ ...post, '@type': 'BreadcrumbList' }) + script({ ...post, url: page + 'other/' }) +
+      '<!--' + script(post) + '-->' + script(post).replace('application/ld+json', 'text/javascript');
+    expect(parseAlbumDate(decoys, page)).toBeNull();
+    for (const datePublished of [null, 20261218, '2026-02-29', '2026-13-09', '2026-05-01Tbad', '']) {
+      expect(parseAlbumDate(albumPage(page, datePublished), page)).toBeNull();
+    }
   });
 });
 

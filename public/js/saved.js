@@ -1,3 +1,4 @@
+import { calendarDay } from './calendar.js';
 import { coverFor } from './quality.js';
 import { normalizeQuery } from './query.js';
 import { SAVED_SORTS, SAVED_TYPES } from './text.js';
@@ -33,7 +34,7 @@ export function savedPath({ sort, type, q }) {
 function record({ kind, slug, title, date, cover, savedAt }) {
   return {
     title: typeof title === 'string' && title.trim() ? title.trim().slice(0, 300) : slug.replace(/[-_]+/g, ' '),
-    date: typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null,
+    date: calendarDay(date),
     cover: coverFor(kind, cover)?.large ?? null,
     savedAt,
   };

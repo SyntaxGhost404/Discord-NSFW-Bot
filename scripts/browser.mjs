@@ -8,7 +8,7 @@ import { chromium, firefox, webkit } from 'playwright';
 import worker from '../src/worker.js';
 import { playback } from './playback.mjs';
 import { ORIGIN } from '../src/source.js';
-import { IMAGE_HOST, VIDEO_HOST, item, listingPage, storyPage, videoPage } from '../test/helpers/pages.js';
+import { albumPage, IMAGE_HOST, VIDEO_HOST, item, listingPage, storyPage, videoPage } from '../test/helpers/pages.js';
 
 const site = 'https://viewer.test';
 const base = IMAGE_HOST + '/upload/20260101/400/400001/';
@@ -36,8 +36,15 @@ function fixtures() {
     assert.equal(origin, ORIGIN);
     const count = lookup(pages, pathname);
     const html = (body) => new Response(body, { headers: { 'Content-Type': 'text/html' } });
+    if (pathname.startsWith('/image/')) {
+      if (pathname === '/image/delayed-date/') {
+        await pending;
+        return html(albumPage(address, '2026-12-18T00:03:10+0900'));
+      }
+      return html(albumPage(address));
+    }
     if (pathname.startsWith('/story/')) {
-      const size = pathname.includes('/large/') ? 1626 : 6;
+      const size = pathname.includes('/large/') ? 1626 : pathname.includes('/delayed-date/') ? 55 : 6;
       if (pathname.includes('/retry/') && count === 1) return html(storyPage({ poster: base + '1.jpg' }));
       if (pathname.includes('/slow/')) await pending;
       return html(storyPage({ title: 'Album ' + 'W'.repeat(180), poster: base + '1.jpg',
@@ -171,10 +178,13 @@ async function savedScenarios(browser, mobile, desktop) {
     const labels = (bar) => page.locator(bar + ' .icon-btn').evaluateAll((buttons) => buttons.map((el) => el.getAttribute('aria-label')));
     assert.deepEqual(await labels('.feed-bar'), ['Search', 'Sort', 'Saved']);
     const link = page.locator('a[href="/album/demo-11"]');
+    const listedDate = await link.locator('.card-date').textContent();
     await link.scrollIntoViewIfNeeded();
     await link.click();
     await visible('.photo.loaded');
     assert.deepEqual(await labels('.detail-bar'), ['Back', 'Copy link', 'Save']);
+    assert.equal(await page.locator('.detail-meta').textContent(), '6 photos · ' + listedDate);
+    assert.equal(fx.pages.has('/image/demo-11/'), false);
     const animation = (selector) => page.locator(selector + ' svg').evaluate((el) => getComputedStyle(el).animationName);
     const copy = page.locator('.copy-link');
     await copy.click();
@@ -302,6 +312,7 @@ async function savedScenarios(browser, mobile, desktop) {
     fx.hold();
     await go('/album/slow');
     await visible('.detail.open');
+    await visible('.detail-meta');
     const other = await context.newPage();
     await other.route('**/*', fx.route);
     await other.goto(site + '/saved', { waitUntil: 'domcontentloaded' });
@@ -314,6 +325,7 @@ async function savedScenarios(browser, mobile, desktop) {
     fx.release();
     await other.locator('.card .cover.loaded').waitFor();
     assert.equal(await other.locator('.card img').getAttribute('src'), base + '1.jpg');
+    assert.equal(await other.evaluate(() => JSON.parse(localStorage.getItem('cosplay-viewer:saved:album/slow')).date), '2026-10-30');
     await go('/album/slow');
     await visible('.save-item[aria-pressed=true]');
     await other.locator('a.card').tap();
@@ -554,14 +566,72 @@ async function suite(engine) {
       assert.equal(page.url(), site + '/?sort=likes&range=month');
     });
 
+    await scenario(browser, 'direct album date can follow photos, an early save and a reload',
+      { ...mobile, locale: 'en-GB', timezoneId: 'America/Los_Angeles' }, async ({ page, go, fx, visible }) => {
+        const bookmark = () => page.evaluate(() => JSON.parse(localStorage.getItem('cosplay-viewer:saved:album/delayed-date')));
+        const complete = () => page.waitForFunction(() => document.querySelector('.detail-meta')?.textContent === '55 photos · 18 Dec 2026');
+        fx.hold();
+        await go('/album/DELAYED-DATE/');
+        await visible('.photo.loaded');
+        assert.equal(await page.locator('.detail-meta').textContent(), '55 photos');
+        await page.locator('.save-item').tap();
+        const early = await bookmark();
+        assert.equal(early.date, null);
+        fx.release();
+        await complete();
+        assert.deepEqual(await bookmark(), { ...early, date: '2026-12-18' });
+        await page.reload();
+        await complete();
+        await go('/saved');
+        await page.locator('a.card').tap();
+        await complete();
+        assert.equal(fx.pages.get('/image/delayed-date/'), 1);
+        assert.equal(fx.pages.has('/search/'), false);
+        await page.locator('.save-item[aria-pressed=true]').tap();
+        fx.hold();
+        await go('/album/delayed-date');
+        await visible('.photo.loaded');
+        await page.locator('.save-item[aria-pressed=false]').tap();
+        await page.locator('.save-item[aria-pressed=true]').tap();
+        fx.release();
+        await complete();
+        assert.equal(await bookmark(), null);
+      });
+
+    await scenario(browser, 'undated Saved album keeps photos through a date failure and recovers online',
+      { ...desktop, locale: 'en-GB' }, async ({ page, go, visible, fx }) => {
+        await go('/saved');
+        const key = 'cosplay-viewer:saved:album/legacy';
+        await page.evaluate((name) => localStorage.setItem(name, JSON.stringify({ title: 'Legacy', date: null, savedAt: 123 })), key);
+        await page.reload();
+        await page.route('**/api/album-date/legacy', (route) => route.fulfill({ status: 503, json: { error: 'upstream' } }), { times: 1 });
+        const failed = page.waitForResponse((r) => r.status() === 503);
+        await page.locator('a.card').click();
+        await (await failed).finished();
+        await visible('.photo.loaded');
+        assert.equal(await page.locator('.detail-meta').textContent(), '6 photos');
+        assert.equal(await page.locator('.detail .notice').count(), 0);
+        await page.evaluate(() => dispatchEvent(new Event('online')));
+        await page.waitForFunction(() => document.querySelector('.detail-meta')?.textContent === '6 photos · 30 Oct 2026');
+        const saved = await page.evaluate((name) => JSON.parse(localStorage.getItem(name)), key);
+        assert.equal(saved.date, '2026-10-30');
+        assert.equal(saved.savedAt, 123);
+        assert.equal(fx.pages.get('/story/legacy/'), 1);
+      });
+
     await scenario(browser, 'large direct album, original images, swipe and rotation', mobile, async ({ page, go, fx, visible, gone, focused, fit }) => {
       await go('/album/LARGE/');
       await visible('.photo.loaded');
       assert.equal(page.url(), site + '/album/large');
       assert.equal(await page.locator('.feed').count(), 0);
-      assert.equal(fx.calls.length, 1);
+      await page.waitForFunction(() => document.querySelector('.detail-meta')?.textContent.includes(' · '));
+      assert.deepEqual([...fx.pages.keys()].sort(), ['/image/large/', '/story/large/']);
+      assert.equal(fx.calls.length, 2);
       assert.equal(await page.locator('.photo').count(), 1626);
       assert.ok(await page.locator('.photo img').count() < 60);
+      await page.setViewportSize({ width: 300, height: 680 });
+      assert.ok(await page.locator('.detail-meta').evaluate((el) => el.scrollWidth <= el.clientWidth + 1), 'Clipped date');
+      await page.setViewportSize(mobile.viewport);
       await fit();
       await page.locator('.photo').first().tap();
       await visible('.lightbox.open');

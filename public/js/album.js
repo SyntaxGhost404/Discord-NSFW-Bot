@@ -22,6 +22,7 @@ export function createAlbumView({ slug, summary, library, onBack, onOpenPhoto })
   const element = h('section', { class: 'detail', 'aria-labelledby': `album-${slug}` }, top.element, notes.element, list, status);
   let album = null;
   let ready;
+  let loadingDate = false;
   let disposed = false;
   let cancelOnline = null;
   let pendingImages = null;
@@ -135,7 +136,29 @@ export function createAlbumView({ slug, summary, library, onBack, onOpenPhoto })
   }
 
   function retry() {
-    if (!disposed) ready = load(true);
+    if (disposed) return;
+    ready = load(true);
+    loadDate(true);
+  }
+
+  // A shared link or older bookmark can lack the listing date. Fetch it
+  // independently so even a slow or unavailable page never blocks photos.
+  async function loadDate(refresh = false) {
+    if (top.hasDate || loadingDate) return;
+    loadingDate = true;
+    try {
+      const { date } = await api.albumDate(slug, { refresh });
+      top.setDate(date);
+    } catch {
+      // Keep the count. Reconnects and explicit retries get another chance.
+    } finally {
+      loadingDate = false;
+    }
+  }
+
+  function reconnect() {
+    recoverImages();
+    loadDate();
   }
 
   async function load(refresh = false) {
@@ -158,8 +181,9 @@ export function createAlbumView({ slug, summary, library, onBack, onOpenPhoto })
     }
   }
 
-  addEventListener('online', recoverImages);
+  addEventListener('online', reconnect);
   ready = load();
+  loadDate();
   return {
     element,
     focusTarget: top.back,
@@ -169,7 +193,7 @@ export function createAlbumView({ slug, summary, library, onBack, onOpenPhoto })
       top.destroy();
       cancelOnline?.();
       pendingImages?.disconnect();
-      removeEventListener('online', recoverImages);
+      removeEventListener('online', reconnect);
     },
     showPhoto(index, loaded = false) {
       const frame = list.children[index]?.querySelector('.photo');

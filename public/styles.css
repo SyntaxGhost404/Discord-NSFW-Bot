@@ -788,9 +788,9 @@ img {
   margin: 2px 0 0;
   font-size: 12px;
   color: var(--text-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* Keep the year visible with large counts and longer local date formats. */
+  text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 
 .detail-meta:empty {

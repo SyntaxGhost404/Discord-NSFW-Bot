@@ -1,3 +1,5 @@
+import { calendarDay } from './calendar.js';
+
 // Coalesce hover, focus and navigation requests. A settled promise may only
 // be reused for the remaining HTTP lifetime, even if it was a browser hit.
 const MAXIMUM_ENTRIES = 80;
@@ -24,6 +26,7 @@ const validString = (value) => typeof value === 'string' && value.length > 0;
 // Reject incomplete cached responses before they reach the renderer. An
 // invalid record must not poison the promise cache or strand a skeleton.
 function validAnswer(path, body) {
+  if (path.startsWith('/api/album-date/')) return Boolean(calendarDay(body.date));
   if (path.startsWith('/api/album/')) {
     return Array.isArray(body.files) && (body.files.length === 0 || (validString(body.base) && body.files.every(validString)));
   }
@@ -87,5 +90,6 @@ export const api = {
   feed: ({ sort, range, page }, options) => request(`/api/feed?${new URLSearchParams({ sort, page: String(page), ...(range ? { range } : {}) })}`, options),
   search: ({ q, page }, options) => request(`/api/search?${new URLSearchParams({ q, page: String(page) })}`, options),
   album: (slug, options) => request(`/api/album/${encodeURIComponent(slug)}`, options),
+  albumDate: (slug, options) => request(`/api/album-date/${encodeURIComponent(slug)}`, options),
   video: (slug, options) => request(`/api/video/${encodeURIComponent(slug)}`, options),
 };

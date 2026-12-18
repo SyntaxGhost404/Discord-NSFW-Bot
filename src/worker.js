@@ -1,5 +1,6 @@
-import { parseListing, parseStory, parseVideo } from './parse.js';
+import { parseAlbumDate, parseListing, parseStory, parseVideo } from './parse.js';
 import {
+  albumPageUrl,
   albumUrl,
   feedUrl,
   isSlug,
@@ -18,6 +19,7 @@ import {
 //   GET /api/feed?sort=<sort>&range=<day|week|month|year>&page=<n>
 //   GET /api/search?q=<text>&page=<n>
 //   GET /api/album/<slug>
+//   GET /api/album-date/<slug>
 //   GET /api/video/<slug>
 //
 // Only fixed paths on the source site are ever requested, so the Worker is
@@ -228,10 +230,16 @@ async function route(url, refresh) {
     const page = pageOf(url);
     return listing(searchUrl(query, page), page, 'search', refresh);
   }
-  const item = pathname.match(/^\/api\/(album|video)\/([^/]+)$/);
+  const item = pathname.match(/^\/api\/(album|album-date|video)\/([^/]+)$/);
   if (item) {
     const [, kind, slug] = item;
     if (!isSlug(slug)) throw new HttpError(400, 'bad_slug');
+    if (kind === 'album-date') {
+      const page = albumPageUrl(slug);
+      const date = parseAlbumDate(await upstream(page, ITEM_TTL, refresh), page);
+      if (!date) unreadable(kind, slug);
+      return json({ date }, 200, ITEM_TTL);
+    }
     if (kind === 'album') {
       const album = parseStory(await upstream(albumUrl(slug), ITEM_TTL, refresh));
       if (!album) unreadable('album', slug);

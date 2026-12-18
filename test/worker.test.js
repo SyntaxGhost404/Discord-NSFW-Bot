@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/worker.js';
 import { SORTS } from '../src/source.js';
 import { html, installFetchMock, redirected } from './helpers/fetch-mock.js';
-import { IMAGE_HOST, item, listingPage, storyPage, videoPage } from './helpers/pages.js';
+import { albumPage, IMAGE_HOST, item, listingPage, storyPage, videoPage } from './helpers/pages.js';
 
 const SITE = 'https://hentai-cosplay-xxx.com';
 const FOLDER = `${IMAGE_HOST}/upload/20260827/445/454887/`;
@@ -152,6 +152,27 @@ describe('search', () => {
 });
 
 describe('album and video', () => {
+  it('reads the matching regular page only when asked for the album date', async () => {
+    const page = `${SITE}/image/direct-link/`;
+    const calls = site(() => html(albumPage(page)));
+    const response = await get('/api/album-date/direct-link');
+    expect(calls.map((call) => call.url)).toEqual([page]);
+    expect(response.headers.get('Cache-Control')).toBe('public, max-age=86400');
+    expect(await response.json()).toEqual({ date: '2026-10-30' });
+  });
+
+  it('keeps an unavailable publication date out of the cache and independent of photos', async () => {
+    const calls = site((request) => request.url.includes('/image/')
+      ? html(albumPage(`${SITE}/image/someone-else/`))
+      : html(storyPage({ images: [FOLDER + '1.jpg'] })));
+    const response = await get('/api/album-date/changed');
+    expect(response.status).toBe(502);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(await response.json()).toEqual({ error: 'unreadable' });
+    expect(await (await get('/api/album/changed')).json()).toMatchObject({ files: ['1.jpg'] });
+    expect(calls).toHaveLength(2);
+  });
+
   it('returns every photo of an album from its story page', async () => {
     const calls = site(() => html(storyPage({ title: 'Koneko Maru - Frieren', poster: `${FOLDER}1.webp`, images: [`${FOLDER}1.webp`, `${FOLDER}2.webp`] })));
     const response = await get('/api/album/koneko-maru-frieren');
@@ -194,6 +215,7 @@ describe('album and video', () => {
     const calls = site();
     for (const slug of ['UPPER', 'a%2Fb', 'a.b', 'a%20b', 'x'.repeat(321)]) {
       expect((await get(`/api/album/${slug}`)).status, slug).toBe(400);
+      expect((await get(`/api/album-date/${slug}`)).status, slug).toBe(400);
     }
     // Dot segments are resolved before routing, so these never name an album.
     for (const path of ['/api/album/a/b', '/api/album/..', '/api/album/%2e%2e']) {

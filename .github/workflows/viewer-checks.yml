@@ -64,8 +64,8 @@ jobs:
       github.event_name == 'push' &&
       github.repository == 'SyntaxGhost404/Discord-NSFW-Bot' &&
       github.ref == 'refs/heads/cosplay-viewer-resilience' &&
-      github.event.before == '76bee56e32e1a72ee26932e8ac52dd9b96cc32fe' &&
-      github.event.head_commit.message == 'Fit Saved filters across system fonts on narrow screens'
+      github.event.before == '69c5cfa2ac1e6caecb66f30641bf60b3f2c151f3' &&
+      github.event.head_commit.message == 'Show the upload date on direct album links'
     needs: [verify, browser]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -90,7 +90,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          PUBLISHED_VERSION: 08ea9751-b72f-4f8b-b350-843a056cf68f
+          PUBLISHED_VERSION: c476c9a1-8199-4ad5-9015-6e936e383c85
         run: node scripts/cloudflare.mjs --deployed
       - name: Verify the candidate on a temporary Workers preview
         env:
@@ -113,19 +113,9 @@ jobs:
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  # Retrying the live checks must never republish the Worker. The second
-  # condition permits a read-only check of the already published Saved build.
+  # Retrying the live checks must never republish the Worker.
   production:
-    needs: [verify, browser, release]
-    if: >-
-      !cancelled() && needs.verify.result == 'success' && needs.browser.result == 'success' &&
-      (needs.release.result == 'success' ||
-        (needs.release.result == 'skipped' &&
-         github.event_name == 'push' &&
-         github.repository == 'SyntaxGhost404/Discord-NSFW-Bot' &&
-         github.ref == 'refs/heads/cosplay-viewer-resilience' &&
-         github.event.before == '3d15c359fd424a6e8ac22922f3ce301635d39f71' &&
-         github.event.head_commit.message == 'Check Saved controls after the video player reports a missing stream'))
+    needs: release
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -143,7 +133,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          PUBLISHED_VERSION: ${{ needs.release.outputs.version || 'c476c9a1-8199-4ad5-9015-6e936e383c85' }}
+          PUBLISHED_VERSION: ${{ needs.release.outputs.version }}
         run: node scripts/cloudflare.mjs --deployed
       - name: Verify the production site and live data
         env:

@@ -1,3 +1,4 @@
+import { calendarDay } from '../public/js/calendar.js';
 import { ALBUM_IMAGE, coverFor, highestLevel } from '../public/js/quality.js';
 
 // Turns the source site's HTML into plain data. Only the fields the viewer
@@ -138,12 +139,35 @@ export function parseListing(html) {
       kind,
       slug,
       title: cleanText(title) || cleanText(attribute(image, 'alt')) || slug.replace(/[-_]+/g, ' '),
-      date: date ? `${date[1]}-${date[2].padStart(2, '0')}-${date[3].padStart(2, '0')}` : null,
+      date: date ? calendarDay(`${date[1]}-${date[2].padStart(2, '0')}-${date[3].padStart(2, '0')}`) : null,
       cover: coverFor(kind, asset(image, 'data-original')) ?? coverFor(kind, asset(image, 'data-src')) ?? coverFor(kind, asset(image, 'src')),
     });
   }
   const more = [...text.matchAll(/<link\b[^>]*>/gi)].some(([tag]) => hasToken(tag, 'rel', 'next') && attribute(tag, 'href'));
   return { items, more, total: list?.total ?? null, found: Boolean(list), entries: blocks.length };
+}
+
+// The AMP story has no publication date. The original image folder can
+// predate publication by months, and visible dates belong to sidebar cards.
+// Read only the JSON-LD post for this album, preserving its local day.
+export function parseAlbumDate(html, pageUrl) {
+  const text = String(html).replace(/<!--[\s\S]*?-->/g, '');
+  for (const [, tag, body] of text.matchAll(/(<script\b[^>]*>)([\s\S]*?)<\/script\s*>/gi)) {
+    if (attribute(tag, 'type')?.trim().toLowerCase() !== 'application/ld+json') continue;
+    let data;
+    try { data = JSON.parse(body.trim()); } catch { continue; }
+    const posts = data?.['@graph'] ?? data;
+    for (const post of Array.isArray(posts) ? posts : [posts]) {
+      if (post?.['@type'] !== 'BlogPosting') continue;
+      const url = post.url ?? post.mainEntityOfPage?.['@id'];
+      if (url !== pageUrl && url !== pageUrl.slice(0, -1)) continue;
+      const published = post.datePublished;
+      if (typeof published !== 'string' || !Number.isFinite(Date.parse(published))) continue;
+      const date = calendarDay(published.split('T', 1)[0]);
+      if (date) return date;
+    }
+  }
+  return null;
 }
 
 // One story contains every original, in reading order. A resized poster

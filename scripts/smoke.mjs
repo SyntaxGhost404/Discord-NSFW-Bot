@@ -75,6 +75,7 @@ console.log('Verified', assets.length, 'asset hashes, six SPA entry points and r
 
 for (const [path, method, status] of [
   ['/api/feed?sort=invalid', 'GET', 400], ['/api/feed?page=0', 'HEAD', 400],
+  ['/api/album-date/bad.slug', 'GET', 400],
   ['/api/search?q=', 'GET', 400], ['/api/unknown', 'GET', 404], ['/api/feed', 'POST', 405],
 ]) {
   const response = await request(path, { method });
@@ -122,6 +123,10 @@ async function live() {
   const media = {};
   if (details.album) {
     const album = await check('album/' + details.album.slug, 'album');
+    const published = await check('album-date/' + details.album.slug, 'album-date');
+    assert.match(published.date, /^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(published.date, details.album.date, 'Album publication and feed dates differ');
+    console.log('Verified the direct album date matches the feed.');
     if (album.files?.length) {
       for (const file of album.files) checkOriginal(album.base + file);
       media.cover = details.album.cover?.large;

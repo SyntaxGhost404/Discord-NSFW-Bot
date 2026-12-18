@@ -89,6 +89,7 @@ and source scripts never enter the page.
 | `GET /api/feed?sort=recent&page=1` | `/search/` or the selected ranking in `src/source.js` | Main list, original covers and pagination |
 | `GET /api/search?q=...&page=1` | `/search/keyword/<encoded query>/` | Matching albums and result state |
 | `GET /api/album/<slug>` | `/story/<slug>/` | One folder and the ordered, unique original filenames |
+| `GET /api/album-date/<slug>` | `/image/<slug>/` | Publication day for an album opened without a date |
 | `GET /api/video/<slug>` | `/video/<slug>/` | Title, original poster and HLS address |
 
 - The default listing page has no page suffix. Later pages append
@@ -98,6 +99,12 @@ and source scripts never enter the page.
 - `src/parse.js` isolates the main list from sidebar lists. The album parser
   stays inside the AMP story and its image folder. The video parser prefers
   the site's main player. Only known hosts and media paths are accepted.
+- Albums reuse the date from the feed or Saved. For direct links and older
+  bookmarks missing a date, the viewer requests it alongside the photos.
+  The Worker reads `datePublished` from the matching JSON-LD `BlogPosting`
+  and keeps the source site's calendar day. Image folders can predate
+  publication. If the lookup fails, photos still load. A successful lookup
+  fills in the bookmark without changing its save time.
 - The Worker allows three same-site redirects, limits decoded HTML to 8 MiB
   and shares one deadline across all attempts. Keyword searches have 14
   seconds and other pages have nine seconds. The Worker can retry one

@@ -79,9 +79,22 @@ try {
   await page.locator('.gate .btn-primary').click();
   const card = page.locator('a.card[href^="/album/"]').first();
   await card.waitFor();
+  const listedDate = await card.locator('.card-date').textContent();
   results.cover = await inspectImage('.card .cover');
   await card.click();
   await page.locator('button.photo').first().waitFor();
+  const heading = await page.locator('.detail-meta').textContent();
+  assert.ok(listedDate && heading.endsWith(' · ' + listedDate));
+  // Check a bare link before bookmarking. A fresh tab has no feed history.
+  const direct = await page.context().newPage();
+  try {
+    await direct.route('**/*', (route) => new URL(route.request().url()).origin === target.origin ? route.continue() : route.abort());
+    await direct.goto(page.url(), { waitUntil: 'domcontentloaded' });
+    await direct.waitForFunction((expected) => document.querySelector('.detail-meta')?.textContent === expected, heading);
+    console.log('Verified a fresh tab shows the same album count and date as the feed.');
+  } finally {
+    await direct.close();
+  }
   results.photo = await inspectImage('button.photo');
   await bookmark('album');
   await page.locator('.detail-bar .detail-back').click();

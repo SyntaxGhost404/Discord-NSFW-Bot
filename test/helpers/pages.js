@@ -35,6 +35,13 @@ export function listingPage({ title = 'New Images', count = null, items = [], ne
     </body></html>`;
 }
 
+export function albumPage(url, datePublished = '2026-10-30T00:04:19+0900') {
+  const post = { '@type': 'BlogPosting', url, datePublished, dateModified: '2026-11-15T21:00:00+0900' };
+  return `<!doctype html><html><body>${sidebar()}
+    <script type="application/ld+json">${JSON.stringify(post)}</script>
+    <script type="application/ld+json">{"@type":"BreadcrumbList"}</script></body></html>`;
+}
+
 export function storyPage({ title = 'Album', poster, images = [] }) {
   const pages = images.map((src) => `<amp-story-page><amp-story-grid-layer template="fill"><amp-img class="auto-style" src="${src}" width="1" height="1" layout="responsive"></amp-img></amp-story-grid-layer></amp-story-page>`);
   return `<!doctype html><html amp><head><script async src="https://cdn.ampproject.org/v0.js"></script></head><body>
