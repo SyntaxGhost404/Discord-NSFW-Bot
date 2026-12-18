@@ -31,3 +31,15 @@ jobs:
       - run: npm ci
       - run: npm run validate
       - run: npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/worker"
+
+      - name: Verify the Cloudflare target (read only)
+        if: github.event_name == 'push' && github.event.head_commit.message == 'Verify the Workers target and browser test toolchain'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/cloudflare.mjs
+      - name: Check test and video dependencies
+        if: github.event_name == 'push' && github.event.head_commit.message == 'Verify the Workers target and browser test toolchain'
+        run: |
+          npm view playwright@1.58.2 version dist.integrity --json
+          npm view hls.js@1.6.15 version dist.integrity dist.tarball --json
