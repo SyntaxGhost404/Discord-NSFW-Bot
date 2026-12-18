@@ -1,3 +1,5 @@
+import { highestLevel } from '../public/js/quality.js';
+
 // Turns the source site's HTML into plain data. Only the fields the viewer
 // shows are read; the site's scripts, ads, and markup are never passed on,
 // and every URL handed to the browser must match one of the patterns below.
@@ -173,18 +175,16 @@ export function parseStory(html) {
 
 function videoStream(player, body) {
   const candidates = [player, ...Array.from(body.matchAll(/<source\b[^>]*>/gi), ([tag]) => tag)];
-  let best = null;
+  const levels = [];
   for (const tag of candidates) {
     const src = attribute(tag, 'src');
     if (!src || !VIDEO_STREAM.test(src)) continue;
-    const label = attribute(tag, 'data-res') ?? attribute(tag, 'res') ?? attribute(tag, 'label') ?? '';
-    const height = Number(label.match(/(?:^|x)(\d{3,4})p?$/i)?.[1] ?? 0);
-    const bitrate = Number(attribute(tag, 'data-bitrate')) || 0;
-    if (!best || height > best.height || (height === best.height && bitrate > best.bitrate)) {
-      best = { src, height, bitrate };
-    }
+    const label = attribute(tag, 'data-res') ?? attribute(tag, 'res') ?? attribute(tag, 'data-quality') ?? attribute(tag, 'label') ?? '';
+    const size = label.match(/(?:^|\b)(?:(\d{2,5})x)?(\d{3,5})p?(?:\b|$)/i);
+    const height = Number(size?.[2]) || (/\b4k\b/i.test(label) ? 2160 : /\b8k\b/i.test(label) ? 4320 : 0);
+    levels.push({ src, height, width: Number(size?.[1]) || 0, bitrate: Number(attribute(tag, 'data-bitrate')) || 0 });
   }
-  return best?.src ?? null;
+  return levels[highestLevel(levels)]?.src ?? null;
 }
 
 export function parseVideo(html) {
