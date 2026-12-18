@@ -1,3 +1,17 @@
+// Album images and their resized copies (/p=160x200/, /p=305/).
+export const ALBUM_IMAGE = /^(https:\/\/static\d*\.hentai-cosplay-xxx\.com\/upload\/\d{8}\/\d+\/\d+\/)(?:p=[0-9x]+\/)?(\d+\.(?:jpe?g|png|gif|webp|avif))$/i;
+const VIDEO_IMAGE = /^(https:\/\/static\d*\.videos-uploader\.com\/video\/\d{4}\/\d{4}\/[A-Za-z0-9]+\/)(?:p=[0-9x]+\/)?(image-\d+\.(?:jpe?g|png|webp|avif))$/i;
+
+// Only original assets are offered, even when the source list uses a resize.
+// Retain both fields so older tabs requesting a new page still get originals.
+export function coverFor(kind, source) {
+  if (typeof source !== 'string') return null;
+  const parts = source.match(kind === 'video' ? VIDEO_IMAGE : ALBUM_IMAGE);
+  if (!parts) return null;
+  const original = parts[1] + parts[2];
+  return { small: original, large: original };
+}
+
 // Prefer the most image detail, then the most data at that size. Keep
 // source order for ties, including a stream with no declared quality.
 function pixels(level) {

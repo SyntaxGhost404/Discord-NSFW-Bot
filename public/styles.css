@@ -93,6 +93,15 @@ img {
   flex: 1;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* A slow or failed app download needs a way back without JavaScript.
    A healthy start removes this before it becomes visible. */
 #startup {
@@ -263,6 +272,7 @@ img {
 
 .wordmark {
   display: inline-flex;
+  min-width: 0;
   align-items: center;
   gap: 10px;
   padding: 4px 4px 4px 0;
@@ -271,6 +281,18 @@ img {
   font-size: 20px;
   font-weight: 800;
   letter-spacing: -0.02em;
+}
+
+.wordmark > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 309px) {
+  .wordmark .mark {
+    display: none;
+  }
 }
 
 .filters {
@@ -288,6 +310,24 @@ img {
 
 .filters::-webkit-scrollbar {
   display: none;
+}
+
+@media (max-width: 389px) {
+  .saved-feed .filters {
+    gap: 6px;
+  }
+
+  .saved-feed .chip {
+    padding: 0 9px;
+    gap: 3px;
+  }
+}
+
+@media (max-width: 345px) {
+  .saved-feed .chip {
+    padding: 0 7px;
+    font-size: 12px;
+  }
 }
 
 .filter-note {
@@ -656,6 +696,67 @@ img {
   gap: 12px;
 }
 
+.detail-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.save-item[aria-pressed="true"] .icon {
+  fill: currentColor;
+  color: var(--accent);
+}
+
+.save-item[data-feedback="saved"] .icon {
+  animation: bookmark-in 380ms var(--ease);
+}
+
+.save-item[data-feedback="removed"] .icon {
+  animation: bookmark-out 320ms var(--ease);
+}
+
+.copy-link[data-feedback="copied"] .icon {
+  color: var(--accent);
+  stroke-dasharray: 22;
+  animation: copy-check 280ms var(--ease);
+}
+
+.detail-actions [data-feedback="failed"] .icon {
+  color: var(--danger);
+  fill: none;
+  animation: action-error 340ms ease-in-out;
+}
+
+@keyframes bookmark-in {
+  0% { transform: scale(0.65); }
+  46% { transform: scale(1.26); }
+  76% { transform: scale(0.94); }
+  100% { transform: scale(1); }
+}
+
+@keyframes bookmark-out {
+  0% { transform: translateY(0); }
+  36% { transform: translateY(-5px) scale(0.82); }
+  72% { transform: translateY(2px); }
+  100% { transform: translateY(0); }
+}
+
+@keyframes copy-check {
+  from { stroke-dashoffset: 22; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes action-error {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-3px); }
+  40%, 80% { transform: translateX(3px); }
+}
+
+@media (max-width: 359px) {
+  .detail-bar .bar-row {
+    gap: 8px;
+  }
+}
+
 .detail-heading {
   flex: 1;
   min-width: 0;
@@ -675,6 +776,9 @@ img {
   margin: 2px 0 0;
   font-size: 12px;
   color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .detail-meta:empty {

@@ -1,9 +1,9 @@
 import { api } from './api.js';
+import { detailHeader } from './detail-header.js';
 import { edgeSwipe, h } from './dom.js';
-import { icon } from './icons.js';
 import { noticeElement, problem, whenOnline } from './notices.js';
 import { nativeSource, startHighest } from './quality.js';
-import { day, NOTICE, TEXT } from './text.js';
+import { NOTICE, TEXT } from './text.js';
 
 // A native player (including Safari) can use a stream even when the CDN
 // does not allow script access. Probe the original manifest for a selectable
@@ -41,15 +41,12 @@ function streamActions(stream) {
   return h('div', { class: 'stream-actions' }, link, navigator.clipboard?.writeText ? copy : null, status);
 }
 
-export function createVideoView({ slug, summary, onBack }) {
-  const back = h('button', { class: 'icon-btn sq', type: 'button', 'aria-label': TEXT.back }, icon('back'));
-  back.addEventListener('click', onBack);
-  const title = h('h1', { class: 'detail-title', id: `video-${slug}` }, summary?.title ?? '');
-  const meta = h('p', { class: 'detail-meta' }, summary?.date ? day(summary.date) : TEXT.video);
+export function createVideoView({ slug, summary, library, onBack }) {
+  const top = detailHeader({ kind: 'video', slug, summary, library, onBack });
   const skeleton = () => h('div', { class: 'video-frame sq skeleton' });
   const body = h('div', { class: 'video-body' }, skeleton());
   const element = h('section', { class: 'detail', 'aria-labelledby': `video-${slug}` },
-    h('header', { class: 'bar detail-bar' }, h('div', { class: 'bar-row' }, back, h('div', { class: 'detail-heading' }, title, meta))),
+    top.element,
     body);
   edgeSwipe(element, onBack);
 
@@ -153,9 +150,10 @@ export function createVideoView({ slug, summary, onBack }) {
     const version = ++generation;
     try {
       const video = await api.video(slug, { refresh });
-      if (disposed || version !== generation) return;
+      if (version !== generation) return;
       const poster = video.poster?.replace(/\/p=[0-9x]+\//, '/') ?? null;
-      title.textContent = video.title || summary?.title || '';
+      top.update(video.title, poster);
+      if (disposed) return;
       if (!video.stream) {
         body.replaceChildren(noticeElement({ ...NOTICE.video.noStream, retry: true }, reload));
         return;
@@ -173,9 +171,10 @@ export function createVideoView({ slug, summary, onBack }) {
 
   return {
     element,
-    focusTarget: back,
+    focusTarget: top.back,
     destroy() {
       disposed = true;
+      top.destroy();
       releasePlayer();
     },
   };

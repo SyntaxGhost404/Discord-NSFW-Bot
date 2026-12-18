@@ -61,7 +61,7 @@ for (let attempt = 0; pending.length && attempt < (local ? 1 : 5); attempt += 1)
 assert.deepEqual(pending, [], 'Missing or inconsistent static assets');
 
 const home = digest(await contents('index.html'));
-for (const path of ['/', '/?sort=downloads&range=week', '/album/viewer-check', '/video/viewer-check']) {
+for (const path of ['/', '/?sort=downloads&range=week', '/saved', '/saved?sort=az&type=video', '/album/viewer-check', '/video/viewer-check']) {
   const response = await request(path, { headers: { Accept: 'text/html', 'Sec-Fetch-Mode': 'navigate' } });
   assert.equal(response.status, 200, path);
   const csp = response.headers.get('Content-Security-Policy') ?? '';
@@ -70,7 +70,7 @@ for (const path of ['/', '/?sort=downloads&range=week', '/album/viewer-check', '
   assert.equal(response.headers.get('Referrer-Policy'), 'no-referrer');
   assert.equal(digest(new Uint8Array(await response.arrayBuffer())), home, 'HTML mismatch on ' + path);
 }
-console.log('Verified', assets.length, 'asset hashes, four SPA entry points and response headers.');
+console.log('Verified', assets.length, 'asset hashes, six SPA entry points and response headers.');
 
 for (const [path, method, status] of [
   ['/api/feed?sort=invalid', 'GET', 400], ['/api/feed?page=0', 'HEAD', 400],

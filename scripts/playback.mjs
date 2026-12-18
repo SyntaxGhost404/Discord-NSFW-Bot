@@ -73,7 +73,7 @@ export async function playback(chromium, scenario, stream) {
         assert.deepEqual(await video.evaluate((el) => [el.videoWidth, el.videoHeight]), [1280, 720]);
         assert.ok(!requested.includes('low.m3u8'));
         console.log('Failed full rendition recovered without requesting a lower rendition.');
-        await page.locator('.detail-bar button').click();
+        await page.locator('.detail-bar .detail-back').click();
         await gone('.detail');
         assert.equal(await page.locator('video').count(), 0);
       } catch (error) {

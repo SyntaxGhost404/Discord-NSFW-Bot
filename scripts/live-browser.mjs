@@ -69,7 +69,7 @@ try {
   await card.click();
   await page.locator('button.photo').first().waitFor();
   results.photo = await inspectImage('button.photo');
-  await page.locator('.detail-bar button').click();
+  await page.locator('.detail-bar .detail-back').click();
   await page.locator('.detail').waitFor({ state: 'detached' });
   await page.goto(new URL('/?sort=videos', target).href, { waitUntil: 'domcontentloaded' });
   const clip = page.locator('a.card[href^="/video/"]').first();

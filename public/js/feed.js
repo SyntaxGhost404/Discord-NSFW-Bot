@@ -4,11 +4,13 @@ import { clear, h, reducedMotion } from './dom.js';
 import { icon } from './icons.js';
 import { mark } from './mark.js';
 import { banner, imageWatch, listOutcome, noticeElement, problem, searchable, whenOnline } from './notices.js';
-import { day, NOTICE, RANGE_LABELS, RANGED_SORTS, results, SORT_LABELS, TEXT } from './text.js';
+import { savedPath } from './saved.js';
+import { day, NOTICE, RANGE_LABELS, RANGED_SORTS, results, savedDate, SAVED_SORTS, SAVED_TYPES, SORT_LABELS, TEXT } from './text.js';
 
 // Start loading the next page this far before the end of the list.
 const LOOKAHEAD = 1600;
 const SKELETONS = 8;
+const SAVED_BATCH = 40;
 // Covers that fail, with none loading, before the feed says the image server
 // is refusing them.
 const COVERS_DOWN = 6;
@@ -31,6 +33,7 @@ export function readFeedState(search) {
 }
 
 export function feedPath(state) {
+  if (state.saved) return savedPath(state);
   const params = new URLSearchParams();
   if (state.q) params.set('q', state.q);
   else {
@@ -41,7 +44,8 @@ export function feedPath(state) {
   return query ? `/?${query}` : '/';
 }
 
-export const sameFeed = (a, b) => a.q === b.q && a.sort === b.sort && a.range === b.range;
+export const sameFeed = (a, b) => a.saved === b.saved && a.q === b.q && a.sort === b.sort
+  && a.range === b.range && a.type === b.type;
 
 function cover(item, { images: watch, failedCovers }) {
   const frame = h('div', { class: 'cover sq' });
@@ -81,7 +85,9 @@ function cover(item, { images: watch, failedCovers }) {
         }
         // WebKit can keep a failed image broken when the same URL is
         // reassigned. Retry in a new element without changing the asset.
-        const again = () => { if (frame.isConnected) loadOriginal(true); };
+        // A retained Home or Saved grid can be detached when the network
+        // returns. Its lazy image still needs a new source on the next visit.
+        const again = () => { if (frame.closest('.feed')) loadOriginal(true); };
         if (navigator.onLine === false) whenOnline(again);
         else setTimeout(again, 700);
       }, { once: true });
@@ -96,12 +102,16 @@ function cover(item, { images: watch, failedCovers }) {
   return frame;
 }
 
-export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
+export function createFeed({ initial, library, onOpen, onOpenSaved, onBack, onPickSort, onStateChange }) {
+  const saved = Boolean(initial.saved);
+  const orders = saved ? SAVED_SORTS : SORT_LABELS;
+  const placeholder = saved ? TEXT.searchSaved : TEXT.searchPlaceholder;
   let state = { ...initial };
   let browseState = state.q ? { q: '', sort: 'recent', range: 'all' } : { ...state };
   let searching = Boolean(state.q);
   let list = null;
   let active = true;
+  let savedChanged = false;
   let nextTimer = null;
   let cancelOnline = null;
 
@@ -112,7 +122,9 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
   const manualPaging = typeof IntersectionObserver !== 'function';
   const sentinel = h('div', { class: 'sentinel', 'aria-hidden': 'true' });
   const notes = banner();
-  const element = h('div', { class: 'feed' }, h('header', { class: 'bar feed-bar' }, barRow, filters), h('main', { class: 'feed-main' }, notes.element, grid, status, sentinel));
+  const element = h('div', { class: saved ? 'feed saved-feed' : 'feed' },
+    h('header', { class: 'bar feed-bar' }, barRow, filters),
+    h('main', { class: 'feed-main', 'aria-label': saved ? TEXT.saved : TEXT.app }, notes.element, grid, status, sentinel));
 
   function prefetch(item) {
     if (!active) return;
@@ -120,22 +132,26 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
   }
 
   function card(item, current) {
+    const date = saved ? savedDate(item.savedAt) : day(item.date);
     const link = h('a', { class: 'card', href: `/${item.kind}/${item.slug}` },
       cover(item, current),
       h('span', { class: 'card-title' }, item.title),
-      item.date ? h('span', { class: 'card-date' }, day(item.date)) : null);
+      date ? h('span', { class: 'card-date' }, date) : null);
     link.addEventListener('click', (event) => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       onOpen(item, link);
     });
-    // Warm the album while the pointer rests on it.
-    let timer = null;
-    link.addEventListener('pointerenter', (event) => {
-      if (event.pointerType === 'mouse') timer = setTimeout(() => prefetch(item), 150);
-    });
-    link.addEventListener('pointerleave', () => clearTimeout(timer));
-    link.addEventListener('focus', () => prefetch(item));
+    // Sorting a local collection can move many cards beneath a stationary
+    // pointer. Fetch Saved details only when the user opens a page.
+    if (!saved) {
+      let timer = null;
+      link.addEventListener('pointerenter', (event) => {
+        if (event.pointerType === 'mouse') timer = setTimeout(() => prefetch(item), 150);
+      });
+      link.addEventListener('pointerleave', () => clearTimeout(timer));
+      link.addEventListener('focus', () => prefetch(item));
+    }
     return h('li', { class: 'cell' }, link);
   }
 
@@ -146,8 +162,8 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
         type: 'search',
         name: 'q',
         value: state.q,
-        placeholder: TEXT.searchPlaceholder,
-        'aria-label': TEXT.searchPlaceholder,
+        placeholder,
+        'aria-label': placeholder,
         enterkeyhint: 'search',
         autocomplete: 'off',
         autocapitalize: 'none',
@@ -175,16 +191,17 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
         event.preventDefault();
         const q = normalizeQuery(input.value);
         input.blur();
-        if (q) apply({ q, sort: 'recent', range: 'all' });
+        if (q) apply(saved ? { ...state, q } : { q, sort: 'recent', range: 'all' });
         else closeSearch();
       });
       const close = h('button', { class: 'btn btn-secondary btn-small sq', type: 'button' }, TEXT.cancel);
       close.addEventListener('click', closeSearch);
       barRow.replaceChildren(form, close);
-      if (!state.q) requestAnimationFrame(() => input.focus());
+      if (!state.q) requestAnimationFrame(() => { if (active) input.focus(); });
       return;
     }
-    const home = h('button', { class: 'wordmark', type: 'button', 'aria-label': TEXT.toTop }, mark(28), h('span', {}, TEXT.app));
+    const home = h('button', { class: 'wordmark', type: 'button', 'aria-label': TEXT.toTop },
+      saved ? null : mark(28), h('span', {}, saved ? TEXT.saved : TEXT.app));
     home.addEventListener('click', () => scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' }));
     const search = h('button', { class: 'icon-btn sq', type: 'button', 'aria-label': TEXT.search }, icon('search'));
     search.addEventListener('click', () => {
@@ -192,32 +209,40 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
       renderBar();
       renderFilters();
     });
-    const sort = h('button', { class: 'icon-btn sq', type: 'button', 'aria-label': TEXT.sort }, icon('sort'));
+    const sort = h('button', { class: 'icon-btn sq', type: 'button', 'aria-label': TEXT.sort, 'aria-haspopup': 'dialog' }, icon('sort'));
     sort.addEventListener('click', () => onPickSort(state.sort));
-    barRow.replaceChildren(home, h('span', { class: 'spacer' }), search, sort);
+    const spacer = h('span', { class: 'spacer' });
+    if (saved) {
+      const back = h('button', { class: 'icon-btn sq saved-back', type: 'button', 'aria-label': TEXT.back, onClick: onBack }, icon('back'));
+      barRow.replaceChildren(back, home, spacer, search, sort);
+    } else {
+      const open = h('button', { class: 'icon-btn sq open-saved', type: 'button', 'aria-label': TEXT.saved, title: TEXT.saved, onClick: onOpenSaved }, icon('bookmark'));
+      barRow.replaceChildren(home, spacer, search, sort, open);
+    }
   }
 
   function renderFilters() {
-    if (state.q) {
+    if (state.q && !saved) {
       // The site's count, only when it can be trusted.
       const counted = list && !list.outcome && !list.limited && list.total != null;
       const label = counted ? `“${state.q}” · ${results(list.total)}` : `“${state.q}”`;
       filters.replaceChildren(h('p', { class: 'filter-note' }, label));
       return;
     }
-    if (searching) {
+    if (searching && !saved) {
       filters.replaceChildren();
       return;
     }
-    const sortChip = h('button', { class: 'chip chip-select sq', type: 'button', 'aria-haspopup': 'dialog' }, h('span', {}, SORT_LABELS[state.sort]), icon('down', 16));
+    const sortChip = h('button', { class: 'chip chip-select sq', type: 'button', 'aria-haspopup': 'dialog' }, h('span', {}, orders[state.sort]), icon('down', 16));
     sortChip.addEventListener('click', () => onPickSort(state.sort));
     const chips = [sortChip];
-    if (RANGED_SORTS.has(state.sort)) {
-      for (const range of Object.keys(RANGE_LABELS)) {
-        const chip = h('button', { class: 'chip sq', type: 'button', 'aria-pressed': String(range === state.range) }, RANGE_LABELS[range]);
+    if (saved || RANGED_SORTS.has(state.sort)) {
+      const field = saved ? 'type' : 'range';
+      for (const [value, label] of Object.entries(saved ? SAVED_TYPES : RANGE_LABELS)) {
+        const chip = h('button', { class: 'chip sq', type: 'button', 'aria-pressed': String(value === state[field]) }, label);
         chip.addEventListener('click', () => {
-          if (range === state.range) return;
-          apply({ ...state, range });
+          if (value === state[field]) return;
+          apply({ ...state, [field]: value });
           const selected = filters.querySelector('[aria-pressed=true]');
           selected?.focus({ preventScroll: true });
           selected?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
@@ -240,9 +265,11 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
   function renderStatus() {
     if (!list) return;
     if (list.error) {
-      status.replaceChildren(noticeElement(problem(list.error), retry));
+      status.replaceChildren(noticeElement(saved ? { ...NOTICE.saved.unavailable, retry: true } : problem(list.error), retry));
     } else if (list.loading && list.page > 0) {
       status.replaceChildren(h('div', { class: 'loader', role: 'progressbar', 'aria-label': 'Loading' }, h('span', { class: 'sq' }), h('span', { class: 'sq' }), h('span', { class: 'sq' })));
+    } else if (saved && list.outcome === 'empty') {
+      status.replaceChildren(noticeElement(state.q || state.type !== 'all' ? NOTICE.saved.filtered : NOTICE.saved.empty));
     } else if (list.outcome) {
       status.replaceChildren(noticeElement(listOutcome(list.outcome, state), retry));
     } else if (!list.more) {
@@ -287,13 +314,25 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
     return sentinel.getBoundingClientRect().top < innerHeight + LOOKAHEAD;
   }
 
+  // Keep the same grid, original image loading, paging and retry controls as
+  // Home. Sorting and filtering Saved never need a call to the source site.
+  function savedPage(current) {
+    current.items ??= library.list(state);
+    const end = Math.max(current.count + SAVED_BATCH, current.restoreCount);
+    return {
+      items: current.items.slice(current.count, end),
+      more: end < current.items.length,
+      state: current.items.length ? 'ok' : 'empty',
+    };
+  }
+
   async function load(refresh = false) {
     if (!active || !list || list.loading || !list.more || list.error || list.outcome) return;
     clearTimeout(nextTimer);
     cancelOnline?.();
     const current = list;
     // The site matches only letters and numbers; say so without asking it.
-    if (state.q && !searchable(state.q)) {
+    if (!saved && state.q && !searchable(state.q)) {
       clear(grid);
       current.outcome = 'nothing';
       current.more = false;
@@ -304,7 +343,7 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
     renderStatus();
     const page = current.page + 1;
     try {
-      const data = state.q
+      const data = saved ? savedPage(current) : state.q
         ? await api.search({ q: state.q, page }, { refresh })
         : await api.feed({ sort: state.sort, range: state.range === 'all' ? null : state.range, page }, { refresh });
       if (current !== list) return;
@@ -348,7 +387,7 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
     current.loading = false;
     renderStatus();
     renderBanner();
-    if (state.q) renderFilters();
+    if (state.q && !saved) renderFilters();
     // A tall screen may still show the end of the list.
     if (current.limited) current.nextAt = performance.now() + LIMITED_PACE;
     fillIfNeeded();
@@ -363,23 +402,28 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
     }, Math.max(0, (list.nextAt || 0) - performance.now()));
   }
 
-  function apply(next, { silent = false } = {}) {
+  function resetList(restoreCount = 0) {
     clearTimeout(nextTimer);
     cancelOnline?.();
-    state = { ...next };
-    if (!state.q) browseState = { ...state };
-    searching = Boolean(state.q);
-    const fresh = { page: 0, more: true, loading: false, error: null, outcome: null, limited: false, coversDown: false, stale: 0, total: null, count: 0, seen: new Set() };
+    savedChanged = false;
+    const fresh = { page: 0, more: true, loading: false, error: null, outcome: null, limited: false, coversDown: false, stale: 0, total: null, count: 0, seen: new Set(), restoreCount };
     fresh.failedCovers = new Set();
     fresh.images = imageWatch((failing) => {
       fresh.coversDown = failing;
       if (list === fresh) renderBanner();
     }, COVERS_DOWN);
     list = fresh;
+    renderBanner();
+  }
+
+  function apply(next, { silent = false } = {}) {
+    state = { ...next };
+    if (!state.q) browseState = { ...state };
+    searching = Boolean(state.q);
+    resetList();
     renderBar();
     renderFilters();
-    renderBanner();
-    showSkeletons();
+    if (!saved) showSkeletons();
     renderStatus();
     scrollTo({ top: 0 });
     if (!silent) onStateChange(state);
@@ -388,11 +432,23 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
 
   function closeSearch() {
     searching = false;
-    if (state.q) apply(browseState);
+    if (state.q) apply(saved ? { ...state, q: '' } : browseState);
     else {
       renderBar();
       renderFilters();
     }
+  }
+
+  function refreshSaved() {
+    // Defer changes behind a detail page or dialog until the grid returns.
+    if (!active) {
+      savedChanged = true;
+      return;
+    }
+    const selected = grid.contains(document.activeElement) ? document.activeElement.getAttribute('href') : null;
+    resetList(list.count);
+    load();
+    if (selected) (grid.querySelector(`a[href="${selected}"]`) ?? barRow.querySelector('button'))?.focus({ preventScroll: true });
   }
 
   if (!manualPaging) {
@@ -402,6 +458,7 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
   }
 
   addEventListener('online', recoverCovers);
+  if (saved) library.subscribe(refreshSaved);
   apply(state, { silent: true });
 
   return {
@@ -415,6 +472,7 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
       element.inert = !value;
       clearTimeout(nextTimer);
       if (!active) return;
+      if (savedChanged) refreshSaved();
       if (list.resumeImages) recoverCovers();
       if (list.error?.code === 'offline' && navigator.onLine !== false) retry();
       else fillIfNeeded();

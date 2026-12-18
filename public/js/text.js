@@ -24,6 +24,15 @@ export const RANGED_SORTS = new Set(['downloads', 'likes', 'bookmarks']);
 
 export const RANGE_LABELS = Object.freeze({ all: 'All time', day: 'Today', week: 'This week', month: 'This month', year: 'This year' });
 
+export const SAVED_SORTS = Object.freeze({
+  newest: 'Recently saved',
+  oldest: 'First saved',
+  az: 'Title A to Z',
+  za: 'Title Z to A',
+});
+
+export const SAVED_TYPES = Object.freeze({ all: 'All', album: 'Albums', video: 'Videos' });
+
 export const TEXT = Object.freeze({
   app: 'Cosplay',
   gateTitle: 'Adults only',
@@ -33,6 +42,14 @@ export const TEXT = Object.freeze({
   gateNote: 'Your answer is saved on this device.',
   search: 'Search',
   searchPlaceholder: 'Search albums',
+  saved: 'Saved',
+  searchSaved: 'Search saved items',
+  save: 'Save',
+  unsave: 'Remove from Saved',
+  removed: 'Removed from Saved',
+  saveFailed: "Couldn't update Saved. Check your browser storage.",
+  copyLink: 'Copy link',
+  linkFailed: "Couldn't copy link",
   cancel: 'Cancel',
   clear: 'Clear',
   sort: 'Sort',
@@ -78,6 +95,11 @@ export const NOTICE = Object.freeze({
     video: { title: 'This video is no longer on the site.', hint: 'It may have been removed.' },
   }),
   invalid: { title: "This link isn't valid.", hint: 'Go back and pick another.' },
+  saved: Object.freeze({
+    empty: { title: 'Nothing saved yet', hint: 'Tap the bookmark on an album or video to save it here.' },
+    filtered: { title: 'No matching saved items', hint: 'Try another search or filter.' },
+    unavailable: { title: "Can't open Saved", hint: 'Allow site storage in this browser and try again.' },
+  }),
   search: Object.freeze({
     refused: (q) => `The site didn't return a results page for “${q}”.`,
     empty: (q) => `The site found no albums for “${q}”.`,
@@ -122,6 +144,11 @@ export function results(count) {
 }
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
+const localDate = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+
+export function savedDate(timestamp) {
+  return 'Saved ' + localDate.format(timestamp);
+}
 
 export function day(iso) {
   if (!iso) return '';

@@ -1,8 +1,9 @@
 import { api } from './api.js';
+import { detailHeader } from './detail-header.js';
 import { clear, edgeSwipe, h, originalLink } from './dom.js';
 import { icon } from './icons.js';
 import { banner, imageWatch, noticeElement, problem, whenOnline } from './notices.js';
-import { day, NOTICE, photos, TEXT } from './text.js';
+import { NOTICE, TEXT } from './text.js';
 
 // Images fetched before the user scrolls; the rest load as they come near.
 const EAGER_PHOTOS = 2;
@@ -10,24 +11,15 @@ const EAGER_PHOTOS = 2;
 // server is refusing them.
 const PHOTOS_DOWN = 3;
 
-function header(summary, onBack) {
-  const back = h('button', { class: 'icon-btn sq', type: 'button', 'aria-label': TEXT.back }, icon('back'));
-  back.addEventListener('click', onBack);
-  const title = h('h1', { class: 'detail-title' }, summary?.title ?? '');
-  const meta = h('p', { class: 'detail-meta' }, summary?.date ? day(summary.date) : '');
-  return { back, title, meta, element: h('header', { class: 'bar detail-bar' }, h('div', { class: 'bar-row' }, back, h('div', { class: 'detail-heading' }, title, meta))) };
-}
-
 // Every photo of an album, full size and in the album's order, as one
 // continuous list (the source site splits large albums into pages).
-export function createAlbumView({ slug, summary, onBack, onOpenPhoto }) {
-  const top = header(summary, onBack);
+export function createAlbumView({ slug, summary, library, onBack, onOpenPhoto }) {
+  const top = detailHeader({ kind: 'album', slug, summary, library, onBack });
   const notes = banner();
   const watch = imageWatch((failing) => (failing ? notes.show(NOTICE.album.photosDown, recoverImages) : notes.hide()), PHOTOS_DOWN);
   const list = h('ol', { class: 'photos' });
   const status = h('div', { class: 'feed-status' });
   const element = h('section', { class: 'detail', 'aria-labelledby': `album-${slug}` }, top.element, notes.element, list, status);
-  top.title.id = `album-${slug}`;
   let album = null;
   let ready;
   let disposed = false;
@@ -119,8 +111,6 @@ export function createAlbumView({ slug, summary, onBack, onOpenPhoto }) {
   }
 
   function render() {
-    top.title.textContent = album.title || summary?.title || '';
-    top.meta.textContent = [album.files.length > 0 ? photos(album.files.length) : '', summary?.date ? day(summary.date) : ''].filter(Boolean).join(' · ');
     if (album.files.length === 0) {
       clear(list);
       status.replaceChildren(noticeElement({ ...NOTICE.album.empty, retry: true }, retry));
@@ -154,6 +144,7 @@ export function createAlbumView({ slug, summary, onBack, onOpenPhoto }) {
     status.replaceChildren();
     try {
       const data = await api.album(slug, { refresh });
+      top.update(data.title, data.files.length ? data.base + data.files[0] : null, data.files.length);
       if (disposed) return null;
       album = data;
       render();
@@ -175,6 +166,7 @@ export function createAlbumView({ slug, summary, onBack, onOpenPhoto }) {
     get ready() { return ready; },
     destroy() {
       disposed = true;
+      top.destroy();
       cancelOnline?.();
       pendingImages?.disconnect();
       removeEventListener('online', recoverImages);

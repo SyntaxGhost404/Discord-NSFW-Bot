@@ -1,14 +1,11 @@
-import { highestLevel } from '../public/js/quality.js';
+import { ALBUM_IMAGE, coverFor, highestLevel } from '../public/js/quality.js';
 
 // Turns the source site's HTML into plain data. Only the fields the viewer
 // shows are read; the site's scripts, ads, and markup are never passed on,
 // and every URL handed to the browser must match one of the patterns below.
 
-// Album images and their resized copies (/p=160x200/, /p=305/).
-const ALBUM_IMAGE = /^(https:\/\/static\d*\.hentai-cosplay-xxx\.com\/upload\/\d{8}\/\d+\/\d+\/)(?:p=[0-9x]+\/)?(\d+\.(?:jpe?g|png|gif|webp|avif))$/i;
 // Full-size album images only.
 const ORIGINAL_IMAGE = /^(https:\/\/static\d*\.hentai-cosplay-xxx\.com\/upload\/\d{8}\/\d+\/\d+\/)(\d+\.(?:jpe?g|png|gif|webp|avif))$/i;
-const VIDEO_IMAGE = /^(https:\/\/static\d*\.videos-uploader\.com\/video\/\d{4}\/\d{4}\/[A-Za-z0-9]+\/)(?:p=[0-9x]+\/)?(image-\d+\.(?:jpe?g|png|webp|avif))$/i;
 const VIDEO_STREAM = /^https:\/\/video\d*\.videos-uploader\.com\/video\/\d{4}\/\d{4}\/[A-Za-z0-9]+\/[A-Za-z0-9_-]+\.m3u8(?:\?[^\s"'<>#]+)?$/;
 // Read HTML attributes as tokens. Whitespace, quotes and attribute order
 // change between source templates. Do not mistake data-src for src or pick
@@ -74,15 +71,6 @@ function hasToken(tag, name, token) {
 // Keep scripts, comments and inline styles out of the markup scans.
 function markup(html) {
   return String(html).replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
-}
-
-// Only original assets are offered, even when the source list uses a resize.
-// Retain both fields so older tabs requesting a new page still get originals.
-function coverFor(kind, source) {
-  const parts = source?.match(kind === 'video' ? VIDEO_IMAGE : ALBUM_IMAGE);
-  if (!parts) return null;
-  const original = parts[1] + parts[2];
-  return { small: original, large: original };
 }
 
 function afterClass(text, token) {

@@ -153,11 +153,267 @@ async function scenario(browser, name, options, run) {
   }
 }
 
+async function savedScenarios(browser, mobile, desktop) {
+  const links = (page) => page.locator('a.card').evaluateAll((nodes) => nodes.map((a) => a.pathname));
+  const clipboard = () => {
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      async writeText(url) {
+        if (window.denyCopy) throw new Error('denied');
+        window.copied = url;
+      },
+    } });
+  };
+  await scenario(browser, 'wrapper copy feedback, save animations and Home scroll restoration', desktop, async ({ page, go, visible, gone, focused, fx }) => {
+    await page.addInitScript(clipboard);
+    const home = '/?sort=downloads&range=week';
+    await go(home);
+    await visible('.cover.loaded');
+    const labels = (bar) => page.locator(bar + ' .icon-btn').evaluateAll((buttons) => buttons.map((el) => el.getAttribute('aria-label')));
+    assert.deepEqual(await labels('.feed-bar'), ['Search', 'Sort', 'Saved']);
+    const link = page.locator('a[href="/album/demo-11"]');
+    await link.scrollIntoViewIfNeeded();
+    await link.click();
+    await visible('.photo.loaded');
+    assert.deepEqual(await labels('.detail-bar'), ['Back', 'Copy link', 'Save']);
+    const animation = (selector) => page.locator(selector + ' svg').evaluate((el) => getComputedStyle(el).animationName);
+    const copy = page.locator('.copy-link');
+    await copy.click();
+    await visible('.copy-link[data-feedback=copied]');
+    assert.equal(await page.evaluate(() => window.copied), site + '/album/demo-11');
+    assert.equal(await animation('.copy-link'), 'copy-check');
+    await page.evaluate(() => { window.denyCopy = true; });
+    await copy.click();
+    await visible('.copy-link[data-feedback=failed]');
+    assert.equal(await animation('.copy-link'), 'action-error');
+    const save = page.locator('.save-item');
+    await save.click();
+    assert.equal(await save.getAttribute('aria-pressed'), 'true');
+    assert.equal(await animation('.save-item'), 'bookmark-in');
+    await save.click();
+    assert.equal(await save.getAttribute('aria-pressed'), 'false');
+    assert.equal(await animation('.save-item'), 'bookmark-out');
+    await save.click();
+    await visible('.copy-link:not([data-feedback])');
+    assert.equal(await copy.getAttribute('title'), 'Copy link');
+    await page.locator('.detail-back').click();
+    await gone('.detail');
+    const pos = await page.evaluate(() => scrollY);
+    assert.ok(pos > 0);
+    const calls = fx.calls.length;
+    await page.locator('.open-saved').click();
+    await visible('.saved-feed .cover.loaded');
+    assert.equal(page.url(), site + '/saved');
+    assert.deepEqual(await links(page), ['/album/demo-11']);
+    assert.equal(await page.locator('.card img').getAttribute('src'), base + '61.webp');
+    assert.match(await page.locator('.card-date').textContent(), /^Saved /);
+    assert.equal(fx.calls.length, calls);
+    await page.locator('.saved-back').click();
+    await focused('.open-saved');
+    assert.equal(page.url(), site + home);
+    assert.ok(Math.abs(await page.evaluate(() => scrollY) - pos) <= 4);
+    await travel(page, 1);
+    await visible('.saved-feed .card');
+    await page.keyboard.press('Escape');
+    await focused('.open-saved');
+    assert.equal(page.url(), site + home);
+  });
+
+  await scenario(browser, 'Saved on mobile, sort, filter, search, reload and unsave', mobile, async ({ page, go, visible, gone, fit, fx }) => {
+    await page.addInitScript(clipboard);
+    await go('/saved');
+    await visible('.saved-feed .notice .notice-title');
+    assert.equal(fx.calls.length, 0);
+    await page.locator('.saved-back').tap();
+    await visible('.open-saved');
+    assert.equal(page.url(), site + '/');
+    await go('/album/shared');
+    await visible('.photo.loaded');
+    await page.locator('.save-item').tap();
+    assert.equal(await page.locator('.save-item .icon').evaluate((s) => getComputedStyle(s).animationName), 'none');
+    await go('/VIDEO/SHARED/?q=ignored');
+    await visible('.stream-actions');
+    assert.equal(await page.locator('.save-item').getAttribute('aria-pressed'), 'false');
+    await page.locator('.copy-link').tap();
+    await visible('.copy-link[data-feedback=copied]');
+    assert.equal(await page.evaluate(() => window.copied), site + '/video/shared');
+    await page.locator('.save-item').tap();
+    await page.reload();
+    await visible('.save-item[aria-pressed=true]');
+    await go('/saved');
+    await visible('.saved-feed .card');
+    const calls = fx.calls.length;
+    const newest = ['/video/shared', '/album/shared'];
+    assert.deepEqual(await links(page), newest);
+    assert.deepEqual(await page.locator('.card img').evaluateAll((imgs) => imgs.map((img) => img.src)), [poster, base + '1.jpg']);
+    assert.equal(await page.locator('.badge').count(), 1);
+    for (const width of [320, 375, 430, 844]) {
+      await page.setViewportSize({ width, height: 740 });
+      await fit();
+      assert.ok(await page.locator('.filters').evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+    }
+    const button = (name) => page.getByRole('button', { name, exact: true });
+    await button('Sort').tap();
+    await visible('.sheet.open');
+    assert.equal(await page.locator('.sheet [aria-pressed=true]').textContent(), 'Recently saved');
+    await button('First saved').tap();
+    await gone('.sheet');
+    assert.deepEqual(await links(page), [...newest].reverse());
+    await page.locator('.chip-select').tap();
+    await button('Title Z to A').tap();
+    await gone('.sheet');
+    assert.deepEqual(await links(page), newest);
+    await button('Albums').tap();
+    assert.deepEqual(await links(page), ['/album/shared']);
+    await button('Videos').tap();
+    assert.deepEqual(await links(page), ['/video/shared']);
+    await button('Search').tap();
+    await page.locator('.search-input').fill('CLIP');
+    await page.keyboard.press('Enter');
+    await page.waitForURL(site + '/saved?sort=za&type=video&q=CLIP');
+    assert.equal(fx.calls.length, calls);
+    await page.reload();
+    await visible('.saved-feed .card');
+    assert.deepEqual(await links(page), ['/video/shared']);
+    await page.locator('a.card').tap();
+    await visible('.detail.open');
+    await page.locator('.save-item').tap();
+    await page.locator('.detail-back').tap();
+    await gone('.detail');
+    await visible('.saved-feed .notice .notice-title');
+    assert.equal(page.url(), site + '/saved?sort=za&type=video&q=CLIP');
+    await button('Cancel').tap();
+    await button('All').tap();
+    assert.deepEqual(await links(page), ['/album/shared']);
+    await page.locator('.card').tap();
+    await visible('.photo.loaded');
+    await page.locator('.save-item').tap();
+    await travel(page, -1);
+    await gone('.detail');
+    await visible('.saved-feed .notice .notice-title');
+    assert.equal(await page.locator('.saved-feed .notice .notice-title').textContent(), 'Nothing saved yet');
+  });
+
+  await scenario(browser, 'Saved synchronizes two tabs and completes a pending direct link', mobile, async ({ context, page, go, visible, gone, fx }) => {
+    fx.hold();
+    await go('/album/slow');
+    await visible('.detail.open');
+    const other = await context.newPage();
+    await other.route('**/*', fx.route);
+    await other.goto(site + '/saved', { waitUntil: 'domcontentloaded' });
+    await other.locator('.saved-feed .notice').waitFor();
+    await page.locator('.save-item').tap();
+    await other.locator('a[href="/album/slow"]').waitFor();
+    assert.equal(await other.locator('.card-title').textContent(), 'slow');
+    await page.locator('.detail-back').tap();
+    await gone('.detail');
+    fx.release();
+    await other.locator('.card .cover.loaded').waitFor();
+    assert.equal(await other.locator('.card img').getAttribute('src'), base + '1.jpg');
+    await go('/album/slow');
+    await visible('.save-item[aria-pressed=true]');
+    await other.locator('a.card').tap();
+    await other.locator('.save-item[aria-pressed=true]').tap();
+    await visible('.save-item[aria-pressed=false]');
+    await page.locator('.save-item').tap();
+    await other.locator('.save-item[aria-pressed=true]').waitFor();
+    await other.evaluate(() => localStorage.clear());
+    await visible('.save-item[aria-pressed=false]');
+    await other.close();
+  });
+
+  await scenario(browser, 'an offline Home cover recovers while viewing Saved', mobile, async ({ page, go, visible, fx }) => {
+    fx.failures.set(base + '50.webp', 1);
+    await page.addInitScript(() => {
+      window.connected = false;
+      Object.defineProperty(navigator, 'onLine', { get: () => window.connected });
+    });
+    await go('/');
+    await visible('.card');
+    await page.waitForFunction(() => !document.querySelector('.card .cover').querySelector('img'));
+    await page.locator('.open-saved').tap();
+    await visible('.saved-feed');
+    await page.evaluate(() => {
+      window.connected = true;
+      dispatchEvent(new Event('online'));
+    });
+    await page.locator('.saved-back').tap();
+    await visible('.cell:first-child .cover.loaded');
+    assert.equal(fx.images.get(base + '50.webp'), 2);
+    assert.equal(fx.pages.get('/search/'), 1);
+  });
+
+  await scenario(browser, 'page through Saved and keep the same position after removal', desktop, async ({ page, go, visible, gone, focused, fx }) => {
+    await page.addInitScript(() => {
+      window.IntersectionObserver = undefined;
+      for (let i = 0; i < 125; i += 1) {
+        localStorage.setItem('cosplay-viewer:saved:album/item-' + i, JSON.stringify({ title: 'Item ' + i, savedAt: i + 1 }));
+      }
+    });
+    await go('/saved?sort=az');
+    const more = page.getByRole('button', { name: 'Load more' });
+    await more.click();
+    const item = page.locator('a[href="/album/item-55"]');
+    await item.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+    await item.focus();
+    const pos = await page.evaluate(() => scrollY);
+    assert.ok(pos > 0);
+    assert.equal(fx.calls.length, 0);
+    await page.keyboard.press('Enter');
+    await visible('.photo.loaded');
+    await page.locator('.save-item[aria-pressed=true]').click();
+    await page.locator('.detail-back').click();
+    await gone('.detail');
+    await focused('a[href="/album/item-56"]');
+    assert.ok(Math.abs(await page.evaluate(() => scrollY) - pos) <= 4);
+    assert.equal(await item.count(), 0);
+    await more.click();
+    await more.click();
+    await visible('.end');
+    const paths = await links(page);
+    assert.equal(paths.length, 124);
+    assert.equal(new Set(paths).size, 124);
+    assert.equal(paths.at(-1), '/album/item-124');
+  });
+
+  await scenario(browser, 'denied storage, failed copy and recovery without a false save', mobile, async ({ page, go, visible, gone }) => {
+    await page.addInitScript(() => {
+      const write = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (!window.allowSave && key.startsWith('cosplay-viewer:saved:')) throw new DOMException('Full', 'QuotaExceededError');
+        return write.call(this, key, value);
+      };
+      Object.defineProperty(navigator, 'clipboard', { value: undefined });
+    });
+    await go('/album/blocked');
+    await visible('.photo.loaded');
+    await page.locator('.copy-link').tap();
+    await visible('.copy-link[data-feedback=failed]');
+    await page.locator('.save-item').tap();
+    await visible('.save-item[data-feedback=failed][aria-pressed=false]');
+    assert.equal(await page.locator('.detail-actions').innerText(), '');
+    await page.evaluate(() => { window.allowSave = true; });
+    await page.locator('.save-item').tap();
+    await visible('.save-item[data-feedback=saved][aria-pressed=true]');
+    await page.locator('.detail-back').tap();
+    await gone('.detail');
+    await page.locator('.open-saved').tap();
+    assert.deepEqual(await links(page), ['/album/blocked']);
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'localStorage', { get() { throw new Error('Storage disabled'); } });
+    });
+    await go('/saved');
+    await visible('.saved-feed .notice button');
+    await page.locator('.saved-back').tap();
+    await visible('.card');
+  });
+}
+
 async function suite(engine) {
   const browser = await engines[engine].launch();
   const desktop = { viewport: { width: 1366, height: 830 }, reducedMotion: 'no-preference' };
   const mobile = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, hasTouch: true, ...(engine === 'firefox' ? {} : { isMobile: true }) };
   try {
+    await savedScenarios(browser, mobile, desktop);
     await scenario(browser, 'startup download failure and same-page recovery', mobile, async ({ page, visible, gone, fx }) => {
       const address = site + '/?q=summer+day';
       await page.route('**/vendor/viewer.js', (route) => route.abort('failed'), { times: 1 });
@@ -209,7 +465,7 @@ async function suite(engine) {
       await link.focus();
       const scroll = await page.evaluate(() => scrollY);
       await page.keyboard.press('Enter');
-      await focused('.detail-bar button');
+      await focused('.detail-bar .detail-back');
       await visible('.photo.loaded');
       await fit();
       assert.equal(await page.locator('.feed').evaluate((el) => el.inert), true);
@@ -240,7 +496,7 @@ async function suite(engine) {
       assert.ok(Math.abs(await page.evaluate(() => scrollY) - scroll) <= 4);
       await travel(page, 1);
       await visible('.detail.open');
-      await page.locator('.detail-bar button').click();
+      await page.locator('.detail-bar .detail-back').click();
       await gone('.detail');
     });
 
@@ -329,7 +585,7 @@ async function suite(engine) {
       await page.locator('.lb-top button').tap();
       await gone('.lightbox');
       await focused('.photo[data-index="1625"]');
-      await page.locator('.detail-bar button').tap();
+      await page.locator('.detail-bar .detail-back').tap();
       await gone('.detail');
       await visible('.card');
       assert.equal(page.url(), site + '/');
@@ -348,7 +604,7 @@ async function suite(engine) {
       fx.hold();
       await go('/album/slow');
       await visible('.detail.open');
-      await page.locator('.detail-bar button').tap();
+      await page.locator('.detail-bar .detail-back').tap();
       await gone('.detail');
       fx.release();
       await visible('.card');

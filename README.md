@@ -24,8 +24,30 @@ can reach the site.
   that photo. Opening a direct detail link skips the feed until you return.
 - Video pages expose the source stream for external players. Copy stream
   link is available on browsers with clipboard access.
+- Use the bookmark to the right of Sort on Home to open Saved. The same
+  grid, search, sort sheet and paging controls work with local items.
+  Filter by Albums or Videos and order by time saved or title.
+- On an album or video page, Copy link copies the viewer address. A check
+  means the copy succeeded. A cross means clipboard access failed. The
+  bookmark fills when saved and returns to an outline when removed. Both
+  controls respect reduced motion.
 - The app supports reduced motion, landscape screens, device safe areas and
   installation from the browser's home screen menu.
+
+## Saved items
+
+`/saved` lists the current browser's bookmarks, newest first. Search,
+sort and the media filter are part of the URL. The collection stays in
+local storage on this site and updates across tabs on the same device.
+Other browsers, profiles and hostnames keep separate collections. Clearing
+site data removes the bookmarks.
+
+Each `cosplay-viewer:saved:<kind>/<slug>` entry contains a title, original
+cover URL when available, publication date when known and a save timestamp.
+Direct links can use the first original photo or the original video poster.
+The saved date appears on the card. Opening it uses the normal detail API,
+so signed streams and entire albums stay out of storage. Blocked or full
+storage produces an error icon and leaves the previous save state intact.
 
 ## Original media
 
@@ -131,7 +153,7 @@ fails on any lower rendition request. It then forces a high-stream outage
 and verifies that a retry restores the same full resolution.
 
 With the local server running, `npm run smoke` compares packaged files by
-SHA-256, checks four entry routes, response headers and API errors. Ordinary
+SHA-256, checks six entry routes, response headers and API errors. Ordinary
 tests use no live content. For a live preview, authenticate Wrangler and run
 `npx wrangler dev --remote`, then `npm run smoke -- http://127.0.0.1:8787 --live`
 from another shell. The optional `scripts/source-check.mjs` remote dev entry
