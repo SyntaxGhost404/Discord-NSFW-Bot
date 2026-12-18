@@ -109,39 +109,58 @@ function sourceLocation(location, base) {
   return next.href;
 }
 
+// Follow only same-origin redirects and give one temporary gateway or
+// transport failure a second chance within the original deadline. Never
+// retry refusals, challenges, rate limits or a server's Retry-After reply.
 async function upstream(url, ttl, refresh) {
+  const deadline = Date.now() + UPSTREAM_TIMEOUT_MS;
   const signal = AbortSignal.timeout(UPSTREAM_TIMEOUT_MS);
-  const cache = refresh || ttl === 0
+  let cache = refresh || ttl === 0
     ? { cache: 'no-store' }
     : { cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': ttl, 404: MISSING_TTL, '400-403': 0, '405-599': 0 } } };
-  try {
-    for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+  let redirects = 0;
+  let retried = false;
+  while (redirects <= MAX_REDIRECTS) {
+    let temporary = false;
+    try {
+      if (signal.aborted) throw new HttpError(504, 'timeout');
       const response = await fetch(url, { headers: UPSTREAM_HEADERS, redirect: 'manual', signal, ...cache });
       if (response.url && new URL(response.url).origin !== ORIGIN) {
         await response.body?.cancel();
         throw new HttpError(502, 'moved');
+      }
+      if (response.status === 403 || response.status === 429 || response.headers.get('cf-mitigated') === 'challenge') {
+        await response.body?.cancel();
+        throw new HttpError(502, 'blocked');
       }
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         await response.body?.cancel();
         const next = response.headers.get('location');
         if (!next) throw new HttpError(502, 'moved');
         url = sourceLocation(next, url);
+        redirects += 1;
         continue;
       }
-      const blocked = response.status === 403 || response.status === 429 || response.headers.get('cf-mitigated') === 'challenge';
-      if (blocked || !response.ok) {
+      if (!response.ok) {
         await response.body?.cancel();
-        if (blocked) throw new HttpError(502, 'blocked');
         if (response.status === 404 || response.status === 410) throw new HttpError(404, 'not_found');
+        temporary = [502, 503, 504].includes(response.status) && !response.headers.has('Retry-After');
         throw new HttpError(502, 'upstream');
       }
       return await readPage(response);
+    } catch (error) {
+      if (signal.aborted || error?.name === 'TimeoutError') throw new HttpError(504, 'timeout');
+      if (!retried && (temporary || error instanceof TypeError) && deadline - Date.now() >= 2000) {
+        retried = true;
+        cache = { cache: 'no-store' };
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        continue;
+      }
+      if (error instanceof HttpError) throw error;
+      throw new HttpError(504, 'unreachable');
     }
-    throw new HttpError(502, 'moved');
-  } catch (error) {
-    if (error instanceof HttpError) throw error;
-    throw new HttpError(504, signal.aborted || error?.name === 'TimeoutError' ? 'timeout' : 'unreachable');
   }
+  throw new HttpError(502, 'moved');
 }
 
 function pageOf(url) {

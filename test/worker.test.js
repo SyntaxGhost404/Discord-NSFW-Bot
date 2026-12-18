@@ -354,3 +354,45 @@ describe('refresh and metadata lifetimes', () => {
     }
   });
 });
+
+describe('temporary source failures', () => {
+  it('recovers once after a dropped connection or a gateway error', async () => {
+    for (const fail of [() => new Response(null, { status: 502 }), () => { throw new TypeError('Dropped connection'); }]) {
+      let first = true;
+      const calls = site(() => {
+        if (!first) return html(LISTING);
+        first = false;
+        return fail();
+      });
+      expect((await get('/api/feed')).status).toBe(200);
+      expect(calls).toHaveLength(2);
+    }
+  });
+
+  it('respects the server retry delay, blocked responses and the single retry budget', async () => {
+    for (const [status, headers] of [[429, {}], [403, {}], [503, { 'Retry-After': '60' }], [503, { 'cf-mitigated': 'challenge' }]]) {
+      const calls = site(() => new Response(null, { status, headers }));
+      expect((await get('/api/feed')).status).toBe(502);
+      expect(calls).toHaveLength(1);
+    }
+    const repeated = site(() => new Response(null, { status: 504 }));
+    expect((await get('/api/feed')).status).toBe(502);
+    expect(repeated).toHaveLength(2);
+  });
+
+  it('counts decompressed response bytes even without a Content-Length header', async () => {
+    const chunk = new Uint8Array(1024 * 1024);
+    let reads = 0;
+    site(() => new Response(new ReadableStream({
+      pull(controller) {
+        reads += 1;
+        if (reads > 12) controller.close();
+        else controller.enqueue(chunk);
+      },
+    })));
+    const result = await get('/api/feed');
+    expect(result.status).toBe(502);
+    expect((await result.json()).error).toBe('upstream');
+    expect(reads).toBeLessThan(12);
+  });
+});

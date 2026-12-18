@@ -48,7 +48,7 @@ function fixtures() {
       return html(videoPage({ title: 'Clip', poster: poster.replace('image-', 'p=120x160/image-'), stream: src }));
     }
     if (pathname.includes('/keyword/slow/')) await pending;
-    if (pathname.includes('/keyword/busy/') && count === 1) return new Response(null, { status: 503 });
+    if (pathname.includes('/keyword/busy/') && count === 1) return new Response(null, { status: 503, headers: { 'Retry-After': '3' } });
     const repeat = pathname.includes('/keyword/repeat/');
     const video = pathname.startsWith('/search-video/');
     const size = repeat ? 1 : 20;
