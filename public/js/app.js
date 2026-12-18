@@ -208,3 +208,4 @@ function start() {
 }
 
 ageGate(root, start);
+document.getElementById('startup')?.remove();

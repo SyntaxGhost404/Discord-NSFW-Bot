@@ -16,27 +16,14 @@
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/styles.css">
-<link rel="modulepreload" href="/js/album.js">
-<link rel="modulepreload" href="/js/api.js">
-<link rel="modulepreload" href="/js/dom.js">
-<link rel="modulepreload" href="/js/feed.js">
-<link rel="modulepreload" href="/js/gate.js">
-<link rel="modulepreload" href="/js/icons.js">
-<link rel="modulepreload" href="/js/lightbox.js">
-<link rel="modulepreload" href="/js/mark.js">
-<link rel="modulepreload" href="/js/notices.js">
-<link rel="modulepreload" href="/js/query.js">
-<link rel="modulepreload" href="/js/quality.js">
-<link rel="modulepreload" href="/js/sheet.js">
-<link rel="modulepreload" href="/js/sort.js">
-<link rel="modulepreload" href="/js/squircle-path.js">
-<link rel="modulepreload" href="/js/squircle.js">
-<link rel="modulepreload" href="/js/text.js">
-<link rel="modulepreload" href="/js/video.js">
-<script type="module" src="/js/app.js"></script>
+<script type="module" src="/vendor/viewer.js"></script>
 </head>
 <body>
 <div id="app"></div>
-<noscript><p class="noscript">This app needs JavaScript.</p></noscript>
+<section id="startup" role="status">
+  <p>The viewer is taking longer than usual to open.</p>
+  <noscript><p>This app needs JavaScript.</p></noscript>
+  <a class="btn btn-secondary sq" href="">Reload viewer</a>
+</section>
 </body>
 </html>

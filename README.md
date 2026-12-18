@@ -107,8 +107,11 @@ even while the metadata endpoints are healthy.
 ## Development and testing
 
 Use Node.js 22.12 or later. CI uses Node 24 and Ubuntu 24.04. Wrangler runs
-`npm run build` to copy the pinned player, its worker and the license into
-`public/vendor/`. The generated files stay out of Git.
+`npm run build` to bundle the frontend into a single module in
+`public/vendor/`. The pinned HLS player, worker and license remain separate.
+All generated files stay out of Git. If a deployment or interrupted network
+request prevents the app from starting, the page offers a reload link that
+preserves the current URL and query.
 
 ```sh
 npm ci

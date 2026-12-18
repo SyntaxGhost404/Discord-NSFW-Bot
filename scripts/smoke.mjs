@@ -18,11 +18,11 @@ const request = (path, init = {}) => fetch(new URL(path, target), {
 });
 const digest = (body) => createHash('sha256').update(body).digest('hex');
 const contents = (file) => readFile('public/' + file);
-const expected = digest(await contents('js/app.js'));
+const expected = digest(await contents('vendor/viewer.js'));
 let ready = false;
 for (let attempt = 0; attempt < 24; attempt += 1) {
   try {
-    const result = await request('/js/app.js', { signal: AbortSignal.timeout(5000) });
+    const result = await request('/vendor/viewer.js', { signal: AbortSignal.timeout(5000) });
     if (result.ok && digest(new Uint8Array(await result.arrayBuffer())) === expected) {
       ready = true;
       break;
@@ -32,10 +32,10 @@ for (let attempt = 0; attempt < 24; attempt += 1) {
   }
   await delay(2000);
 }
-assert.ok(ready, 'The expected app.js has not reached the target.');
+assert.ok(ready, 'The expected viewer bundle has not reached the target.');
 
 const assets = ['styles.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png',
-  'icon-maskable-512.png', 'vendor/hls.js', 'vendor/hls.worker.js', 'vendor/hls.LICENSE.txt',
+  'icon-maskable-512.png', 'vendor/viewer.js', 'vendor/hls.js', 'vendor/hls.worker.js', 'vendor/hls.LICENSE.txt',
   ...(await readdir('public/js')).filter((name) => name.endsWith('.js')).map((name) => 'js/' + name)];
 async function compareAsset(file) {
   const result = await request('/' + file);

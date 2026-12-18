@@ -93,10 +93,24 @@ img {
   flex: 1;
 }
 
-.noscript {
-  margin: 40px 24px;
-  color: var(--text-2);
+/* A slow or failed app download needs a way back without JavaScript.
+   A healthy start removes this before it becomes visible. */
+#startup {
+  max-width: 380px;
+  padding: 0 24px;
+  margin: 20vh auto 0;
   text-align: center;
+  color: var(--text-2);
+  animation: startup-delay 0s 5s backwards;
+}
+
+#startup a {
+  text-decoration: none;
+}
+
+@keyframes startup-delay {
+  from { visibility: hidden; }
+  to { visibility: visible; }
 }
 
 /* Continuous-curvature corners. Without native support, squircle.js clips
@@ -1155,7 +1169,8 @@ img {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
+  /* The startup delay has no movement and prevents a flash on load. */
+  *:not(#startup),
   *::before,
   *::after {
     animation: none !important;

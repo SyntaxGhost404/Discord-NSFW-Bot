@@ -158,6 +158,24 @@ async function suite(engine) {
   const desktop = { viewport: { width: 1366, height: 830 }, reducedMotion: 'no-preference' };
   const mobile = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, hasTouch: true, ...(engine === 'firefox' ? {} : { isMobile: true }) };
   try {
+    await scenario(browser, 'startup download failure and same-page recovery', mobile, async ({ page, visible, gone, fx }) => {
+      const address = site + '/?q=summer+day';
+      await page.route('**/vendor/viewer.js', (route) => route.abort('failed'), { times: 1 });
+      await page.goto(address, { waitUntil: 'domcontentloaded' });
+      await visible('#startup a');
+      assert.equal(fx.calls.length + fx.images.size, 0);
+      assert.equal(await page.locator('#startup a').evaluate((link) => link.href), address);
+      await page.locator('#startup a').tap();
+      await visible('.gate');
+      await gone('#startup');
+      assert.equal(page.url(), address);
+      assert.equal(fx.calls.length + fx.images.size, 0);
+      await page.locator('.gate .btn-primary').tap();
+      await visible('.card');
+      assert.equal(page.url(), address);
+      assert.equal(fx.calls.filter((request) => request.href.includes('q=summer+day')).length, 1);
+    });
+
     await scenario(browser, 'entry and responsive grid', mobile, async ({ page, fx, visible, focused, fit }) => {
       await page.setViewportSize({ width: 568, height: 320 });
       await page.goto(site, { waitUntil: 'domcontentloaded' });

@@ -46,7 +46,9 @@ for (const tag of page.match(/<script\b[^>]*>/g) ?? []) {
   if (!/\ssrc="\/[^/]/.test(tag)) report('public/index.html', 0, `script that is not a local file: ${tag}`);
 }
 if (/<style\b|\sstyle=|\son[a-z]+=/i.test(page)) report('public/index.html', 0, 'inline style or event handler');
-for (const [, url] of page.matchAll(/\s(?:src|href)="([^"]*)"/g)) {
+for (const [, attr, url] of page.matchAll(/\s(src|href)="([^"]*)"/g)) {
+  // An empty href resolves to this exact page, including its search query.
+  if (attr === 'href' && url === '') continue;
   if (!url.startsWith('/') || url.startsWith('//')) report('public/index.html', 0, `non-local URL ${url}`);
 }
 const headers = read('public/_headers');

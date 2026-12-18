@@ -224,7 +224,9 @@ describe('routing', () => {
     expect(response.status).toBe(200);
     const page = await response.text();
     expect(page).toContain('<div id="app"></div>');
-    expect(page).toContain('<script type="module" src="/js/app.js"></script>');
+    expect(page).toContain('<script type="module" src="/vendor/viewer.js"></script>');
+    expect(page).not.toContain('modulepreload');
+    expect(page).toContain('href="">Reload viewer</a>');
   });
 });
 
