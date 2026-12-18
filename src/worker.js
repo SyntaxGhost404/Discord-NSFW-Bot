@@ -8,7 +8,7 @@ import {
   RANGES,
   searchUrl,
   SORTS,
-  SOURCE_HOST,
+  ORIGIN,
   videoUrl,
 } from './source.js';
 
@@ -30,6 +30,8 @@ const UPSTREAM_HEADERS = Object.freeze({
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
 });
 const UPSTREAM_TIMEOUT_MS = 9_000;
+const MAX_HTML_BYTES = 8 * 1024 * 1024;
+const MAX_REDIRECTS = 3;
 // Seconds that browsers and Cloudflare may reuse an answer. A page the site
 // says it does not have is kept only briefly, so a passing problem on the
 // site never sticks.
@@ -65,33 +67,80 @@ function json(body, status = 200, ttl = 0, extra = {}) {
   });
 }
 
-async function upstream(url, ttl) {
-  let response;
-  try {
-    response = await fetch(url, {
-      headers: UPSTREAM_HEADERS,
-      redirect: 'follow',
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-      // Pages are kept for `ttl`, "not found" for a minute, and refusals and
-      // errors not at all.
-      cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': ttl, 404: MISSING_TTL, '400-403': 0, '405-599': 0 } },
-    });
-  } catch (error) {
-    throw new HttpError(504, error?.name === 'TimeoutError' ? 'timeout' : 'unreachable');
-  }
-  if (new URL(response.url || url).hostname !== SOURCE_HOST) {
+// Enforce the size limit on decoded bytes as well as Content-Length.
+// A stream can fail after fetch() has already returned its headers.
+async function readPage(response) {
+  if (Number(response.headers.get('content-length')) > MAX_HTML_BYTES) {
     await response.body?.cancel();
+    throw new HttpError(502, 'upstream');
+  }
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const parts = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_HTML_BYTES) {
+        await reader.cancel();
+        throw new HttpError(502, 'upstream');
+      }
+      parts.push(decoder.decode(value, { stream: true }));
+    }
+    parts.push(decoder.decode());
+    return parts.join('');
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function sourceLocation(location, base) {
+  let next;
+  try {
+    next = new URL(location, base);
+  } catch {
     throw new HttpError(502, 'moved');
   }
-  if (!response.ok) {
-    await response.body?.cancel();
-    if (response.status === 404 || response.status === 410) throw new HttpError(404, 'not_found');
-    // The site's firewall turns requests away with 403 or 429, or with a
-    // challenge page.
-    const blocked = response.status === 403 || response.status === 429 || response.headers.get('cf-mitigated') === 'challenge';
-    throw new HttpError(502, blocked ? 'blocked' : 'upstream');
+  if (next.origin !== ORIGIN || next.username || next.password) throw new HttpError(502, 'moved');
+  return next.href;
+}
+
+async function upstream(url, ttl, refresh) {
+  const signal = AbortSignal.timeout(UPSTREAM_TIMEOUT_MS);
+  const cache = refresh
+    ? { cache: 'no-store' }
+    : { cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': ttl, 404: MISSING_TTL, '400-403': 0, '405-599': 0 } } };
+  try {
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+      const response = await fetch(url, { headers: UPSTREAM_HEADERS, redirect: 'manual', signal, ...cache });
+      if (response.url && new URL(response.url).origin !== ORIGIN) {
+        await response.body?.cancel();
+        throw new HttpError(502, 'moved');
+      }
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        await response.body?.cancel();
+        const next = response.headers.get('location');
+        if (!next) throw new HttpError(502, 'moved');
+        url = sourceLocation(next, url);
+        continue;
+      }
+      const blocked = response.status === 403 || response.status === 429 || response.headers.get('cf-mitigated') === 'challenge';
+      if (blocked || !response.ok) {
+        await response.body?.cancel();
+        if (blocked) throw new HttpError(502, 'blocked');
+        if (response.status === 404 || response.status === 410) throw new HttpError(404, 'not_found');
+        throw new HttpError(502, 'upstream');
+      }
+      return await readPage(response);
+    }
+    throw new HttpError(502, 'moved');
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(504, signal.aborted || error?.name === 'TimeoutError' ? 'timeout' : 'unreachable');
   }
-  return response.text();
 }
 
 function pageOf(url) {
@@ -114,10 +163,10 @@ function listAnswer(body) {
   return json(body, 200, ttl);
 }
 
-async function listing(source, page, kind) {
+async function listing(source, page, kind, refresh) {
   let html;
   try {
-    html = await upstream(source, LIST_TTL);
+    html = await upstream(source, LIST_TTL, refresh);
   } catch (error) {
     if (!(error instanceof HttpError) || error.status !== 404) throw error;
     const state = page > 1 ? 'end' : kind === 'search' ? 'refused' : 'missing';
@@ -128,8 +177,8 @@ async function listing(source, page, kind) {
   if (!found || (entries > 0 && items.length === 0) || (entries === 0 && page === 1 && total > 0)) state = 'unreadable';
   else if (entries === 0) state = page > 1 ? 'end' : 'empty';
   if (state === 'unreadable') console.warn(JSON.stringify({ message: 'Unreadable list page.', source, found, entries, total }));
-  const limited = state === 'ok' && more && items.length <= LIMITED_PAGE && total !== null && total > page * PAGE_SIZE;
-  return listAnswer({ page, items, more: state === 'ok' && more, total: limited ? null : total, state, limited });
+  const limited = state === 'ok' && more && page < MAXIMUM_PAGE && items.length <= LIMITED_PAGE && total !== null && total > page * PAGE_SIZE;
+  return listAnswer({ page, items, more: state === 'ok' && more && page < MAXIMUM_PAGE, total: limited ? null : total, state, limited });
 }
 
 // The site sent a page, but not one the parser understands: most likely its
@@ -139,7 +188,7 @@ function unreadable(kind, slug) {
   throw new HttpError(502, 'unreadable');
 }
 
-async function route(url) {
+async function route(url, refresh) {
   const { pathname } = url;
   if (pathname === '/api/feed') {
     const sort = url.searchParams.get('sort') || 'recent';
@@ -148,24 +197,24 @@ async function route(url) {
     const range = requested && requested !== 'all' ? requested : null;
     if (range && (!SORTS[sort].ranged || !RANGES.includes(range))) throw new HttpError(400, 'bad_range');
     const page = pageOf(url);
-    return listing(feedUrl(sort, range, page), page, 'feed');
+    return listing(feedUrl(sort, range, page), page, 'feed', refresh);
   }
   if (pathname === '/api/search') {
     const query = normalizeQuery(url.searchParams.get('q'));
     if (!query) throw new HttpError(400, 'bad_query');
     const page = pageOf(url);
-    return listing(searchUrl(query, page), page, 'search');
+    return listing(searchUrl(query, page), page, 'search', refresh);
   }
   const item = pathname.match(/^\/api\/(album|video)\/([^/]+)$/);
   if (item) {
     const [, kind, slug] = item;
     if (!isSlug(slug)) throw new HttpError(400, 'bad_slug');
     if (kind === 'album') {
-      const album = parseStory(await upstream(albumUrl(slug), ITEM_TTL));
+      const album = parseStory(await upstream(albumUrl(slug), ITEM_TTL, refresh));
       if (!album) unreadable('album', slug);
       return json({ slug, title: album.title, base: album.base, files: album.files }, 200, album.files.length > 0 ? ITEM_TTL : MISSING_TTL);
     }
-    const video = parseVideo(await upstream(videoUrl(slug), ITEM_TTL));
+    const video = parseVideo(await upstream(videoUrl(slug), ITEM_TTL, refresh));
     if (!video) unreadable('video', slug);
     return json({ slug, ...video }, 200, video.stream ? ITEM_TTL : MISSING_TTL);
   }
@@ -180,7 +229,9 @@ export default {
       return json({ error: 'method_not_allowed' }, 405, 0, { Allow: 'GET, HEAD' });
     }
     try {
-      return await route(url);
+      const refresh = /\bno-cache\b/i.test(request.headers.get('Cache-Control') ?? '');
+      const answer = await route(url, refresh);
+      return request.method === 'HEAD' ? new Response(null, answer) : answer;
     } catch (error) {
       if (error instanceof HttpError) return json({ error: error.code }, error.status);
       console.error(JSON.stringify({ message: 'Unexpected API error.', path: url.pathname, error: String(error?.stack ?? error) }));

@@ -294,3 +294,41 @@ describe('site failures', () => {
     }
   });
 });
+
+describe('upstream resilience', () => {
+  it('uses a shared redirect budget and never follows an off-site or insecure hop', async () => {
+    const redirect = (location) => new Response(null, { status: 302, headers: { Location: location } });
+    for (const to of ['https://elsewhere.example/', 'http://hentai-cosplay-xxx.com/other/']) {
+      const calls = site(() => redirect(to));
+      expect(await (await get('/api/feed')).json()).toEqual({ error: 'moved' });
+      expect(calls).toHaveLength(1);
+    }
+    const loop = site(() => redirect('/loop/'));
+    expect((await get('/api/feed')).status).toBe(502);
+    expect(loop).toHaveLength(4);
+    const calls = site((request) => request.url.endsWith('/search/') ? redirect('/search/page/2/') : html(LISTING));
+    expect((await get('/api/feed')).status).toBe(200);
+    expect(calls.map((c) => c.url)).toEqual([SITE + '/search/', SITE + '/search/page/2/']);
+  });
+
+  it('reports a timeout during a body read and refuses oversized HTML', async () => {
+    site(() => new Response(new ReadableStream({
+      start(controller) {
+        controller.error(new DOMException('Timed out reading the body', 'TimeoutError'));
+      },
+    })));
+    const response = await get('/api/feed');
+    expect(response.status).toBe(504);
+    expect(await response.json()).toEqual({ error: 'timeout' });
+    site(() => new Response(LISTING, { headers: { 'Content-Length': '99999999' } }));
+    expect((await get('/api/feed')).status).toBe(502);
+    site(() => new Response(LISTING, { headers: { 'cf-mitigated': 'challenge' } }));
+    expect(await (await get('/api/feed')).json()).toEqual({ error: 'blocked' });
+  });
+
+  it('will not advertise a page outside its own accepted range', async () => {
+    site();
+    expect(await (await get('/api/feed?page=5000')).json()).toMatchObject({ page: 5000, more: false });
+    expect(await (await get('/api/search?q=sample&page=5000')).json()).toMatchObject({ page: 5000, more: false });
+  });
+});

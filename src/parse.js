@@ -8,9 +8,12 @@ const ALBUM_IMAGE = /^(https:\/\/static\d*\.hentai-cosplay-xxx\.com\/upload\/\d{
 const ORIGINAL_IMAGE = /^(https:\/\/static\d*\.hentai-cosplay-xxx\.com\/upload\/\d{8}\/\d+\/\d+\/)(\d+\.(?:jpe?g|png|gif|webp))$/i;
 const VIDEO_IMAGE = /^(https:\/\/static\d*\.videos-uploader\.com\/video\/\d{4}\/\d{4}\/[A-Za-z0-9]+\/)(?:p=[0-9x]+\/)?(image-\d+\.(?:jpe?g|png|webp))$/i;
 const VIDEO_STREAM = /^https:\/\/video\d*\.videos-uploader\.com\/video\/\d{4}\/\d{4}\/[A-Za-z0-9]+\/[A-Za-z0-9_-]+\.m3u8$/;
-const SRC = /\ssrc="([^"]*)"/;
-const LIST_HEADING = '<div id="post_list_title">';
-const LIST_START = '<ul id="image-list"';
+// Read HTML attributes as tokens. Whitespace, quotes and attribute order
+// change between source templates. Do not mistake data-src for src or pick
+// up attribute-like text inside another attribute's value.
+const ATTRIBUTE = /([^\s"'<>\/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>\x60]+))/g;
+const STORY_IMAGE = /<amp-img(?=\s|>)[^>]*>/gi;
+const STORY_SRC = /\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
 const MAXIMUM_TITLE_LENGTH = 300;
 
 const NAMED_ENTITIES = Object.freeze({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' });
@@ -49,112 +52,153 @@ export function cleanText(fragment) {
 }
 
 function attribute(tag, name) {
-  const match = tag.match(new RegExp(`\\s${name}="([^"]*)"`));
-  return match ? decodeEntities(match[1]) : null;
-}
-
-function coverFor(kind, source) {
-  if (!source) return null;
-  if (kind === 'video') {
-    const parts = source.match(VIDEO_IMAGE);
-    return parts ? { small: `${parts[1]}p=305/${parts[2]}`, large: `${parts[1]}p=700/${parts[2]}` } : null;
+  for (const match of tag.matchAll(ATTRIBUTE)) {
+    if (match[1].toLowerCase() === name) return decodeEntities(match[2] ?? match[3] ?? match[4]);
   }
-  const parts = source.match(ALBUM_IMAGE);
-  return parts ? { small: `${parts[1]}p=305/${parts[2]}`, large: `${parts[1]}${parts[2]}` } : null;
+  return null;
 }
 
-// The page's main list. Each list on a page follows a title block; the
-// sidebar lists' titles link to "Read More", the main list's never do. A
-// search without results has the title block but no list of its own. Null
-// means the page has no main list title at all.
+function hasToken(tag, name, token) {
+  return attribute(tag, name)?.toLowerCase().split(/\s+/).includes(token) ?? false;
+}
+
+// Keep scripts, comments and inline styles out of the markup scans.
+function markup(html) {
+  return String(html).replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+}
+
+// Only original assets are offered, even when the source list uses a resize.
+// Retain both fields so older tabs requesting a new page still get originals.
+function coverFor(kind, source) {
+  const parts = source?.match(kind === 'video' ? VIDEO_IMAGE : ALBUM_IMAGE);
+  if (!parts) return null;
+  const original = parts[1] + parts[2];
+  return { small: original, large: original };
+}
+
+function afterClass(text, token) {
+  for (const tag of text.matchAll(/<(?:span|div|p|h[1-6])\b[^>]*>/gi)) {
+    if (hasToken(tag[0], 'class', token)) return text.slice(tag.index + tag[0].length);
+  }
+  return '';
+}
+
+// Work within one heading's section. Sidebar headings contain "Read More"
+// anchors. In an actual empty search only the sidebar lists remain.
 function mainList(html) {
-  for (let at = html.indexOf(LIST_HEADING); at !== -1;) {
-    const next = html.indexOf(LIST_HEADING, at + LIST_HEADING.length);
-    const headingEnd = html.indexOf('</div>', at);
-    const heading = html.slice(at, headingEnd === -1 ? at + 500 : headingEnd);
-    if (!/<a\b/i.test(heading)) {
-      const count = heading.match(/class="immoral_all_items">\s*([\d,]+)/);
-      const total = count ? Number(count[1].replace(/,/g, '')) : null;
-      const start = html.indexOf(LIST_START, at);
-      if (start === -1 || (next !== -1 && start > next)) return { html: '', total };
-      const end = html.indexOf('</ul>', start);
-      return { html: html.slice(start, end === -1 ? undefined : end), total };
+  const headings = [...html.matchAll(/<div\b[^>]*>/gi)]
+    .filter(([tag]) => attribute(tag, 'id') === 'post_list_title');
+  for (let i = 0; i < headings.length; i += 1) {
+    const heading = headings[i];
+    const section = html.slice(heading.index + heading[0].length, headings[i + 1]?.index);
+    const end = section.search(/<\/div\s*>/i);
+    if (end < 0) continue;
+    const title = section.slice(0, end);
+    if (/<a\b/i.test(title)) continue;
+    const count = afterClass(title, 'immoral_all_items').match(/^\s*([\d,]+)/);
+    const total = count ? Number(count[1].replace(/,/g, '')) : null;
+    for (const list of section.matchAll(/<ul\b[^>]*>/gi)) {
+      if (attribute(list[0], 'id') !== 'image-list') continue;
+      const body = section.slice(list.index + list[0].length);
+      const close = body.search(/<\/ul\s*>/i);
+      if (close < 0) return null;
+      const content = body.slice(0, close);
+      if (content.trim() && !/<li\b/i.test(content)) return null;
+      return { html: content, total };
     }
-    at = next;
+    // A heading without a list or an explicit zero might indicate a redesign.
+    return total === 0 ? { html: '', total } : null;
+  }
+  return null;
+}
+
+function itemLink(block) {
+  for (const [tag] of block.matchAll(/<a\b[^>]*>/gi)) {
+    const href = attribute(tag, 'href');
+    const match = href?.match(/^\/(image|video)\/([a-z0-9_-]{1,320})\/?$/);
+    if (match) return match;
   }
   return null;
 }
 
 export function parseListing(html) {
-  const text = String(html);
+  const text = markup(html);
   const list = mainList(text);
   const items = [];
   const seen = new Set();
-  const blocks = list ? list.html.split(/<li\b/).slice(1) : [];
+  const blocks = list ? list.html.split(/<li\b/i).slice(1) : [];
   for (const block of blocks) {
-    const link = block.match(/<a\s[^>]*href="\/(image|video)\/([a-z0-9_-]{1,320})\/"/);
+    const link = itemLink(block);
     if (!link) continue;
     const kind = link[1] === 'video' ? 'video' : 'album';
-    if (seen.has(`${kind}/${link[2]}`)) continue;
-    seen.add(`${kind}/${link[2]}`);
-    const image = block.match(/<img\s[^>]*>/)?.[0] ?? '';
-    const title = block.match(/class="image-list-item-title"[^>]*>[\s\S]*?<a\b[^>]*>([\s\S]*?)<\/a>/)?.[1] ?? attribute(image, 'alt') ?? '';
-    const date = block.match(/class="image-list-item-regist-date"[^>]*>\s*<span>\s*(\d{4})\/(\d{1,2})\/(\d{1,2})/);
+    const slug = link[2];
+    if (seen.has(`${kind}/${slug}`)) continue;
+    seen.add(`${kind}/${slug}`);
+    const image = block.match(/<img\b[^>]*>/i)?.[0] ?? '';
+    const title = afterClass(block, 'image-list-item-title').match(/<a\b[^>]*>([\s\S]*?)<\/a\s*>/i)?.[1];
+    const date = afterClass(block, 'image-list-item-regist-date').match(/^\s*(?:<span\b[^>]*>)?\s*(\d{4})\/(\d{1,2})\/(\d{1,2})/i);
     items.push({
       kind,
-      slug: link[2],
-      title: cleanText(title) || link[2].replace(/[-_]+/g, ' '),
+      slug,
+      title: cleanText(title) || cleanText(attribute(image, 'alt')) || slug.replace(/[-_]+/g, ' '),
       date: date ? `${date[1]}-${date[2].padStart(2, '0')}-${date[3].padStart(2, '0')}` : null,
-      cover: coverFor(kind, attribute(image, 'src')),
+      cover: coverFor(kind, attribute(image, 'src')) ?? coverFor(kind, attribute(image, 'data-src')),
     });
   }
-  // `found` says whether the page had a main list at all, and `entries`
-  // how many entries it held, read or not: together they tell an empty
-  // list from a page the parser no longer understands.
-  return { items, more: /<link rel="next" href="/.test(text), total: list?.total ?? null, found: Boolean(list), entries: blocks.length };
+  const more = [...text.matchAll(/<link\b[^>]*>/gi)].some(([tag]) => hasToken(tag, 'rel', 'next') && attribute(tag, 'href'));
+  return { items, more, total: list?.total ?? null, found: Boolean(list), entries: blocks.length };
 }
 
-// An album's story view: its title on <amp-story>, then one <amp-img> per
-// image in order, starting with the cover. Images from other albums are left
-// out by keeping only those under the cover's folder. Null means the page is
-// not a story view; a story without images has no files.
+// One story contains every original, in reading order. A resized poster
+// still identifies the correct folder. Ignore related albums and resizes.
 export function parseStory(html) {
-  const text = String(html);
-  const storyStart = text.indexOf('<amp-story ');
-  if (storyStart === -1) return null;
-  const storyEnd = text.indexOf('>', storyStart);
-  const story = text.slice(storyStart, storyEnd);
-  let base = attribute(story, 'poster-portrait-src')?.match(ORIGINAL_IMAGE)?.[1] ?? null;
-  const files = [];
-  const seen = new Set();
-  for (let at = text.indexOf('<amp-img', storyEnd); at !== -1; at = text.indexOf('<amp-img', at + 8)) {
-    const end = text.indexOf('>', at);
-    if (end === -1) break;
-    const parts = text.slice(at, end).match(SRC)?.[1].match(ORIGINAL_IMAGE);
+  const text = markup(html);
+  const story = text.match(/<amp-story(?=\s|>)[^>]*>/i);
+  if (!story) return null;
+  const content = text.slice(story.index + story[0].length);
+  const end = content.search(/<\/amp-story\s*>/i);
+  if (end < 0) return null;
+  let base = attribute(story[0], 'poster-portrait-src')?.match(ALBUM_IMAGE)?.[1] ?? null;
+  const files = new Set();
+  for (const [tag] of content.slice(0, end).matchAll(STORY_IMAGE)) {
+    // Keep the thousands-of-photos path to one attribute scan per image.
+    const src = tag.match(STORY_SRC);
+    const parts = (src?.[1] ?? src?.[2] ?? src?.[3])?.match(ORIGINAL_IMAGE);
     if (!parts) continue;
     base ??= parts[1];
-    if (parts[1] !== base || seen.has(parts[2])) continue;
-    seen.add(parts[2]);
-    files.push(parts[2]);
+    if (parts[1] === base) files.add(parts[2]);
   }
-  return { title: cleanText(attribute(story, 'title')), base: files.length > 0 ? base : null, files };
+  return { title: cleanText(attribute(story[0], 'title')), base: files.size ? base : null, files: [...files] };
 }
 
-// A video page: its title, poster, and HLS stream. Null means the page has
-// no video player; a player without a stream the viewer recognizes has a
-// null stream.
+function videoStream(player, body) {
+  const candidates = [player, ...Array.from(body.matchAll(/<source\b[^>]*>/gi), ([tag]) => tag)];
+  let best = null;
+  for (const tag of candidates) {
+    const src = attribute(tag, 'src');
+    if (!src || !VIDEO_STREAM.test(src)) continue;
+    const label = attribute(tag, 'data-res') ?? attribute(tag, 'res') ?? attribute(tag, 'label') ?? '';
+    const height = Number(label.match(/(?:^|x)(\d{3,4})p?$/i)?.[1] ?? 0);
+    const bitrate = Number(attribute(tag, 'data-bitrate')) || 0;
+    if (!best || height > best.height || (height === best.height && bitrate > best.bitrate)) {
+      best = { src, height, bitrate };
+    }
+  }
+  return best?.src ?? null;
+}
+
 export function parseVideo(html) {
-  const text = String(html);
-  const player = text.match(/<video\b[^>]*>/)?.[0] ?? null;
-  const sources = text.match(/<source\b[^>]*>/g) ?? [];
-  if (!player && sources.length === 0) return null;
-  const stream = sources.map((tag) => attribute(tag, 'src')).find((src) => src && VIDEO_STREAM.test(src)) ?? null;
-  const poster = attribute(player ?? '', 'poster');
-  const heading = text.match(/<h1 id="post_title">([\s\S]*?)<\/h1>/)?.[1]
-    ?? text.match(/<title>([\s\S]*?)<\/title>/)?.[1]?.replace(/\s+-\s+Hentai Cosplay\s*$/i, '');
-  return {
-    title: cleanText(heading),
-    poster: poster && VIDEO_IMAGE.test(poster) ? poster : null,
-    stream,
-  };
+  const text = markup(html);
+  // Never take a <source> from a picture, unrelated video or another player.
+  const players = [...text.matchAll(/<video\b[^>]*>/gi)];
+  const player = players.find(([tag]) => attribute(tag, 'id') === 'video_1') ?? players[0];
+  if (!player) return null;
+  const content = text.slice(player.index + player[0].length);
+  const end = content.search(/<\/?video\b/i);
+  const stream = videoStream(player[0], end < 0 ? '' : content.slice(0, end));
+  const poster = coverFor('video', attribute(player[0], 'poster'))?.large ?? null;
+  const h1 = [...text.matchAll(/<h1\b[^>]*>/gi)].find(([tag]) => attribute(tag, 'id') === 'post_title');
+  const heading = (h1 && text.slice(h1.index + h1[0].length).split(/<\/h1\s*>/i, 1)[0])
+    ?? text.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/\s+-\s+Hentai Cosplay\s*$/i, '');
+  return { title: cleanText(heading), poster, stream };
 }

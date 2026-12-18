@@ -50,7 +50,7 @@ describe('parseListing', () => {
           slug: 'koneko-maru-frieren',
           title: 'Koneko Maru \u00b7 Frieren',
           date: '2026-09-03',
-          cover: { small: `${FOLDER}p=305/31.webp`, large: `${FOLDER}31.webp` },
+          cover: { small: `${FOLDER}31.webp`, large: `${FOLDER}31.webp` },
         },
         {
           kind: 'video',
@@ -58,8 +58,8 @@ describe('parseListing', () => {
           title: "Cosplay 888 isn't long",
           date: null,
           cover: {
-            small: `${VIDEO_HOST}/video/2026/1022/rLNoAx/p=305/image-001.jpg`,
-            large: `${VIDEO_HOST}/video/2026/1022/rLNoAx/p=700/image-001.jpg`,
+            small: `${VIDEO_HOST}/video/2026/1022/rLNoAx/image-001.jpg`,
+            large: `${VIDEO_HOST}/video/2026/1022/rLNoAx/image-001.jpg`,
           },
         },
       ],
@@ -129,7 +129,7 @@ describe('parseStory', () => {
 
 describe('parseVideo', () => {
   const stream = 'https://video16.videos-uploader.com/video/2026/1022/rLNoAx/video.m3u8';
-  const poster = `${VIDEO_HOST}/video/2026/1022/rLNoAx/p=700/image-001.jpg`;
+  const poster = `${VIDEO_HOST}/video/2026/1022/rLNoAx/image-001.jpg`;
 
   it('reads the title, poster, and HLS stream', () => {
     expect(parseVideo(videoPage({ title: 'Cosplay 888', poster, stream }))).toEqual({ title: 'Cosplay 888', poster, stream });
@@ -147,5 +147,50 @@ describe('parseVideo', () => {
 
   it('returns null for a page without a player', () => {
     expect(parseVideo('<html><body><h1 id="post_title">Gone</h1></body></html>')).toBeNull();
+  });
+});
+
+describe('equivalent source markup and original media', () => {
+  it('reads reordered, single-quoted attributes, compound classes and next links', () => {
+    const card = item({ slug: 'demo', title: 'Original', image: FOLDER + 'p=305/22.gif' });
+    const page = listingPage({ count: 12, items: [card], next: true })
+      .replace('id="post_list_title"', 'data-layout="new" id = "post_list_title"')
+      .replace('<ul id="image-list" class="clearfix">', '<ul class="clearfix" id = "image-list">')
+      .replace('class="immoral_all_items"', 'class="count immoral_all_items"')
+      .replace('rel="next" href=', 'as="document" REL = "alternate next" href=')
+      .replace('class="image-list-item-title"', 'class="highlight image-list-item-title"')
+      .replaceAll('"', "'");
+    const listing = parseListing(page);
+    expect(listing).toMatchObject({ found: true, total: 12, entries: 1, more: true });
+    expect(listing.items[0]).toMatchObject({ slug: 'demo', title: 'Original', cover: { small: FOLDER + '22.gif', large: FOLDER + '22.gif' } });
+  });
+
+  it('does not accept fake markup in scripts or a malformed list as empty', () => {
+    const page = listingPage({ items: ['<li><a href="/image/album/">Link</a></li>'] });
+    expect(parseListing(`<script>var example = '<link rel="next" href="/page/2/">'</script>` + page).more).toBe(false);
+    expect(parseListing(page.replace('id="image-list"', 'id="changed-list"')).found).toBe(false);
+    expect(parseListing(page.replace('<li>', '<article>')).found).toBe(false);
+  });
+
+  it('bounds the scan to the story and keeps originals in source order', () => {
+    const story = storyPage({ poster: FOLDER + 'p=305/9.webp', images: [
+      IMAGE_HOST + '/upload/20261218/1/1/1.webp', FOLDER + '9.webp', FOLDER + '1.gif',
+      FOLDER + 'p=305/7.jpg', FOLDER + '9.webp',
+    ] }).replace('<amp-story ', '<amp-story\n').replaceAll('"', "'").replace('</body>', `<amp-img src="${FOLDER}8.png"></amp-img></body>`);
+    expect(parseStory(story)).toEqual({ title: 'Album', base: FOLDER, files: ['9.webp', '1.gif'] });
+    expect(parseStory(story.replace('</amp-story>', ''))).toBeNull();
+  });
+
+  it('uses the selected player, strips poster resizing and chooses its highest declared source', () => {
+    const base = 'https://video16.videos-uploader.com/video/2026/1022/rLNoAx/';
+    const poster = VIDEO_HOST + '/video/2026/1022/rLNoAx/';
+    const page = `<video src="${base}ad.m3u8"></video><video id='video_1' poster='${poster}p=700/image-001.jpg'>
+      <source src='${base}low.m3u8' label='480p'><source data-res="2160" src = "${base}top.m3u8">
+      <source src="${base}mid.m3u8" label="1080p"></video>`;
+    expect(parseVideo(page)).toMatchObject({ poster: poster + 'image-001.jpg', stream: base + 'top.m3u8' });
+    expect(parseVideo(`<video src='${base}direct.m3u8'></video>`).stream).toBe(base + 'direct.m3u8');
+    const other = `<picture><source src="${base}unrelated.m3u8"></picture>`;
+    expect(parseVideo(other)).toBeNull();
+    expect(parseVideo(other + '<video></video>').stream).toBeNull();
   });
 });
