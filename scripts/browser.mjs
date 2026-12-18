@@ -1,0 +1,330 @@
+// Run with npm run test:browser -- chromium|firefox|webkit after installing
+// Playwright's browser binaries. All upstream pages and media are fixtures.
+// Exercise the actual Worker route, parser, static UI and response headers.
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { extname } from 'node:path';
+import { chromium, firefox, webkit } from 'playwright';
+import worker from '../src/worker.js';
+import { ORIGIN } from '../src/source.js';
+import { IMAGE_HOST, VIDEO_HOST, item, listingPage, storyPage, videoPage } from '../test/helpers/pages.js';
+
+const site = 'https://viewer.test';
+const base = IMAGE_HOST + '/upload/20260101/400/400001/';
+const poster = VIDEO_HOST + '/video/2026/0101/ABC/image-5.jpg';
+const stream = 'https://video03.videos-uploader.com/video/2026/0101/ABC/video.m3u8';
+const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="3200"><rect width="100%" height="100%" fill="gray"/></svg>';
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
+const headers = Object.fromEntries((await readFile('public/_headers', 'utf8')).split('\n')
+  .filter((line) => line.startsWith('  ') && line.includes(': '))
+  .map((line) => [line.trim().split(': ')[0], line.slice(line.indexOf(': ') + 2)]));
+const engines = { chromium, firefox, webkit };
+const target = process.argv[2];
+const lookup = (map, key) => { map.set(key, (map.get(key) ?? 0) + 1); return map.get(key); };
+
+function fixtures() {
+  const calls = [];
+  const images = new Map();
+  const pages = new Map();
+  const errors = [];
+  const failures = new Map();
+  let resume;
+  let pending;
+  const upstream = async (address) => {
+    const { origin, pathname } = new URL(address);
+    assert.equal(origin, ORIGIN);
+    const count = lookup(pages, pathname);
+    const html = (body) => new Response(body, { headers: { 'Content-Type': 'text/html' } });
+    if (pathname.startsWith('/story/')) {
+      const size = pathname.includes('/large/') ? 1626 : 6;
+      if (pathname.includes('/retry/') && count === 1) return html(storyPage({ poster: base + '1.jpg' }));
+      if (pathname.includes('/slow/')) await pending;
+      return html(storyPage({ title: 'Album ' + 'W'.repeat(180), poster: base + '1.jpg',
+        images: Array.from({ length: size }, (_, i) => base + (i + 1) + '.jpg') }));
+    }
+    if (pathname.startsWith('/video/')) {
+      const src = pathname.includes('/retry/') && count === 1 ? null : stream;
+      return html(videoPage({ title: 'Clip', poster: poster.replace('image-', 'p=120x160/image-'), stream: src }));
+    }
+    if (pathname.includes('/keyword/slow/')) await pending;
+    if (pathname.includes('/keyword/busy/') && count === 1) return new Response(null, { status: 503 });
+    const repeat = pathname.includes('/keyword/repeat/');
+    const video = pathname.startsWith('/search-video/');
+    const size = repeat ? 1 : 20;
+    const items = Array.from({ length: size }, (_, i) => item({
+      kind: video ? 'video' : 'image',
+      slug: (video ? 'clip-' : 'demo-') + i,
+      title: i ? 'W'.repeat(280) : 'Album &amp; test',
+      image: video ? poster.replace('image-', 'p=200x250/image-') : base + 'p=200x250/' + (i + 50) + '.webp',
+    }));
+    return html(listingPage({ items, count: size, next: repeat }));
+  };
+  // Node-side calls here only come from the Worker. Browser requests are
+  // separately intercepted, including every request to an image/video CDN.
+  globalThis.fetch = upstream;
+  const intercept = async (route) => {
+    const request = route.request();
+    const { origin, pathname, href } = new URL(request.url());
+    if (origin === site) {
+      if (pathname.startsWith('/api/')) {
+        calls.push({ href, headers: request.headers() });
+        const result = await worker.fetch(new Request(href, { headers: request.headers() }));
+        return route.fulfill({ status: result.status, headers: Object.fromEntries(result.headers), body: await result.text() });
+      }
+      const file = request.isNavigationRequest() ? '/index.html' : pathname;
+      if (file === '/favicon.ico') return route.fulfill({ status: 204 });
+      assert.ok(Object.hasOwn(types, extname(file)) && !file.includes('..'), file);
+      return route.fulfill({ body: await readFile('public' + file), contentType: types[extname(file)], headers });
+    }
+    if (origin === IMAGE_HOST || origin === VIDEO_HOST) {
+      assert.doesNotMatch(href, /\/p=/, 'a resized image was requested');
+      const count = lookup(images, href);
+      if (count <= (failures.get(href) ?? 0)) return route.fulfill({ status: 503, body: '' });
+      return route.fulfill({ body: svg, contentType: 'image/svg+xml' });
+    }
+    if (href === stream) return route.fulfill({ status: 503, body: '' });
+    throw new Error('Unexpected browser destination ' + origin);
+  };
+  return {
+    calls, images, pages, failures, errors,
+    hold() { pending = new Promise((resolve) => { resume = resolve; }); },
+    release() { resume?.(); },
+    async route(route) {
+      try { await intercept(route); }
+      catch (error) {
+        if (!/Target .*closed|already handled|interrupted by another navigation/.test(error.message)) errors.push(error.message);
+        await route.abort().catch(() => {});
+      }
+    },
+  };
+}
+
+async function scenario(browser, name, options, run) {
+  const fx = fixtures();
+  const context = await browser.newContext({ reducedMotion: 'reduce', ...options, serviceWorkers: 'block' });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', (error) => fx.errors.push(String(error.stack || error)));
+  await page.route('**/*', fx.route);
+  const visible = (selector) => page.locator(selector).first().waitFor({ state: 'visible' });
+  const gone = (selector) => page.locator(selector).waitFor({ state: 'detached' });
+  const focused = (selector) => page.waitForFunction((value) => document.activeElement.matches(value), selector);
+  const go = async (path) => {
+    await page.goto(site + path);
+    if (await page.locator('.gate').count()) await page.locator('.gate .btn-primary').click();
+  };
+  const fit = async () => {
+    const [doc, view] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+    assert.ok(doc <= view + 1, 'page is wider than viewport ' + JSON.stringify({ doc, view }));
+  };
+  try {
+    await run({ page, fx, go, visible, gone, focused, fit, context });
+    assert.deepEqual(fx.errors, []);
+    console.log('PASS', name);
+  } catch (error) {
+    console.error('FAIL', name, page.url(), fx.errors, await page.evaluate(() => ({
+      active: document.activeElement?.className, classes: Array.from(document.querySelectorAll('.notice-title,.lb-counter')).map((el) => el.textContent),
+      count: document.querySelectorAll('.card').length, state: history.state?.depth,
+    })).catch(() => null));
+    throw error;
+  } finally {
+    fx.release();
+    await context.close();
+  }
+}
+
+async function suite(engine) {
+  const browser = await engines[engine].launch();
+  const desktop = { viewport: { width: 1366, height: 830 }, reducedMotion: 'no-preference' };
+  const mobile = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, hasTouch: true, ...(engine === 'firefox' ? {} : { isMobile: true }) };
+  try {
+    await scenario(browser, 'entry and responsive grid', mobile, async ({ page, fx, visible, focused, fit }) => {
+      await page.setViewportSize({ width: 568, height: 320 });
+      await page.goto(site);
+      await visible('.gate');
+      await focused('.gate');
+      assert.equal(fx.calls.length + fx.images.size, 0);
+      await page.keyboard.press('Shift+Tab');
+      await focused('.gate .btn-secondary');
+      const leave = await page.locator('.gate .btn-secondary').boundingBox();
+      assert.ok(leave.y >= 0 && leave.y + leave.height <= 321);
+      await page.keyboard.press('Tab');
+      await focused('.gate .btn-primary');
+      await page.keyboard.press('Enter');
+      await visible('.cover.loaded');
+      assert.equal(fx.calls.filter((x) => x.href.includes('/feed?')).length, 1);
+      assert.ok(fx.images.has(base + '50.webp'));
+      assert.equal(await page.locator('img[srcset]').count(), 0);
+      assert.equal(await page.locator('.card-title').first().textContent(), 'Album & test');
+      for (const width of [320, 375, 430, 640, 820, 1024, 1450]) {
+        await page.setViewportSize({ width, height: 780 });
+        await fit();
+        assert.ok((await page.locator('.card').first().boundingBox()).width > 100);
+      }
+    });
+
+    await scenario(browser, 'desktop history, zoom and focus', desktop, async ({ page, go, visible, gone, focused, fit }) => {
+      await go('/?sort=downloads&range=week');
+      await visible('.cover.loaded');
+      const link = page.locator('.card').nth(11);
+      await link.scrollIntoViewIfNeeded();
+      await link.focus();
+      const scroll = await page.evaluate(() => scrollY);
+      await page.keyboard.press('Enter');
+      await focused('.detail-bar button');
+      await visible('.photo.loaded');
+      await fit();
+      assert.equal(await page.locator('.feed').evaluate((el) => el.inert), true);
+      await page.locator('.photo').first().click();
+      await visible('.lightbox.open');
+      await focused('.lightbox');
+      const counter = (i) => page.waitForFunction((n) => document.querySelector('.lb-counter')?.textContent === n + ' / 6', i);
+      await counter(1);
+      await page.keyboard.press('Tab');
+      await focused('.lb-top button');
+      await page.keyboard.press('ArrowRight');
+      await counter(2);
+      await page.locator('.lb-stage').dispatchEvent('wheel', { deltaY: -90, ctrlKey: true, clientX: 350, clientY: 400 });
+      await visible('.lightbox.zoomed');
+      await page.setViewportSize({ width: 960, height: 635 });
+      await page.keyboard.press('Escape');
+      await gone('.lightbox');
+      await focused('.photo[data-index="1"]');
+      await page.goForward();
+      await counter(2);
+      await page.goBack();
+      await gone('.lightbox');
+      await page.setViewportSize(desktop.viewport);
+      await page.goBack();
+      await gone('.detail');
+      await focused('a[href="/album/demo-11"]');
+      assert.equal(page.url(), site + '/?sort=downloads&range=week');
+      assert.ok(Math.abs(await page.evaluate(() => scrollY) - scroll) <= 4);
+      await page.goForward();
+      await visible('.detail.open');
+      await page.locator('.detail-bar button').click();
+      await gone('.detail');
+    });
+
+    await scenario(browser, 'sort, search, response races and duplicate pages', mobile, async ({ page, go, fx, visible, gone, focused, fit }) => {
+      await go('/');
+      await visible('.card');
+      await page.locator('.chip-select').tap();
+      await focused('.sheet .option[aria-pressed=true]');
+      await page.keyboard.press('Shift+Tab');
+      await focused('.sheet .option:last-child');
+      await page.keyboard.press('Escape');
+      await gone('.sheet');
+      await focused('.chip-select');
+      await page.goForward();
+      await visible('.sheet.open');
+      await page.getByRole('button', { name: 'Most liked', exact: true }).tap();
+      await gone('.sheet');
+      await page.getByRole('button', { name: 'This month' }).tap();
+      await visible('.card');
+      assert.equal(page.url(), site + '/?sort=likes&range=month');
+      await page.locator('[aria-label=Search]').tap();
+      const input = page.locator('.search-input');
+      const search = async (q) => { await input.fill(q); await input.press('Enter'); };
+      fx.hold();
+      const slow = page.waitForRequest(/\/api\/search\?q=slow/);
+      await search('slow');
+      await slow;
+      await search(' busy ');
+      await visible('.notice button');
+      fx.release();
+      await page.locator('.notice button').tap();
+      await visible('.card');
+      assert.equal(fx.calls.at(-1).headers['cache-control'], 'no-cache');
+      await search('repeat');
+      await visible('.end');
+      assert.equal(await page.locator('.card').count(), 1);
+      assert.equal(fx.calls.filter((x) => x.href.includes('q=repeat')).length, 3);
+      await search('  春  春  ');
+      await visible('.card');
+      assert.equal(new URL(page.url()).searchParams.get('q'), '春 春');
+      await fit();
+      await page.getByRole('button', { name: 'Cancel', exact: true }).tap();
+      await visible('.card');
+      assert.equal(page.url(), site + '/?sort=likes&range=month');
+    });
+
+    await scenario(browser, 'large direct album, original images, swipe and rotation', mobile, async ({ page, go, fx, visible, gone, focused, fit }) => {
+      await go('/album/LARGE/');
+      await visible('.photo.loaded');
+      assert.equal(page.url(), site + '/album/large');
+      assert.equal(await page.locator('.feed').count(), 0);
+      assert.equal(fx.calls.length, 1);
+      assert.equal(await page.locator('.photo').count(), 1626);
+      assert.ok(await page.locator('.photo img').count() < 60);
+      await fit();
+      await page.locator('.photo').first().tap();
+      await visible('.lightbox.open');
+      assert.equal(await page.locator('.lb-slide:nth-child(2) img').getAttribute('src'), base + '1.jpg');
+      await page.mouse.move(315, 440);
+      await page.mouse.down();
+      await page.mouse.move(64, 445, { steps: 8 });
+      await page.mouse.up();
+      await page.waitForFunction(() => document.querySelector('.lb-counter')?.textContent === '2 / 1626');
+      await page.setViewportSize({ width: 844, height: 390 });
+      await page.goBack();
+      await gone('.lightbox');
+      await focused('.photo[data-index="1"]');
+      await page.locator('.photo').last().focus();
+      await visible('.photo.loaded[data-index="1625"]');
+      await page.keyboard.press('Enter');
+      await visible('.lightbox');
+      assert.equal(await page.locator('.lb-counter').textContent(), '1626 / 1626');
+      assert.equal(await page.locator('.lb-slide:nth-child(2) img').getAttribute('src'), base + '1626.jpg');
+      await page.locator('.lb-top button').tap();
+      await gone('.lightbox');
+      await focused('.photo[data-index="1625"]');
+      await page.locator('.detail-bar button').tap();
+      await gone('.detail');
+      await visible('.card');
+      assert.equal(page.url(), site + '/');
+    });
+
+    await scenario(browser, 'retry empty metadata and failed original, leave during load', mobile, async ({ page, go, fx, visible, gone }) => {
+      fx.failures.set(base + '1.jpg', 1);
+      await go('/album/retry');
+      await visible('.notice button');
+      await page.locator('.notice button').tap();
+      await visible('.photo.failed');
+      await page.locator('.photo.failed').first().tap();
+      await visible('.photo.loaded[data-index="0"]');
+      assert.equal(fx.images.get(base + '1.jpg'), 2);
+      assert.equal(fx.calls.at(-1).headers['cache-control'], 'no-cache');
+      fx.hold();
+      await go('/album/slow');
+      await visible('.detail.open');
+      await page.locator('.detail-bar button').tap();
+      await gone('.detail');
+      fx.release();
+      await visible('.card');
+      assert.equal(await page.locator('.detail').count(), 0);
+    });
+
+    await scenario(browser, 'missing stream, retry and original poster', desktop, async ({ page, go, fx, visible }) => {
+      await page.addInitScript(() => { HTMLMediaElement.prototype.canPlayType = () => ''; });
+      await go('/video/retry');
+      await visible('.notice button');
+      await page.locator('.notice button').click();
+      await visible('.video-still');
+      assert.equal(await page.locator('.video-still').getAttribute('src'), poster);
+      assert.equal(fx.pages.get('/video/retry/'), 2);
+      assert.equal(await page.locator('.feed').count(), 0);
+      await go('/?sort=videos');
+      await visible('.cover.loaded');
+      assert.equal(await page.locator('.cover img').first().getAttribute('src'), poster);
+    });
+  } finally {
+    await browser.close();
+  }
+}
+
+for (const name of target ? [target] : Object.keys(engines)) {
+  assert.ok(Object.hasOwn(engines, name), 'Select chromium, firefox or webkit.');
+  console.log('Running', name);
+  await suite(name);
+}

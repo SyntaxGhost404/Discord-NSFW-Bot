@@ -27,9 +27,22 @@ jobs:
       - run: npm run validate
       - run: npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/worker"
 
-      - name: Inspect upstream format and test package metadata
-        if: github.event_name == 'push' && github.event.head_commit.message == 'Check the upstream playlist format without loading video'
-        run: |
-          npm install --ignore-scripts --package-lock-only --no-fund --no-audit -D -E playwright@1.58.2 hls.js@1.6.15
-          node -e "const lock=require('./package-lock.json'); console.log('METADATA',JSON.stringify(Object.fromEntries(Object.entries(lock.packages).filter(([k])=>/playwright|hls\.js/.test(k)))))"
-          node scripts/source-check.mjs
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps ${{ matrix.engine }}
+      - run: npm run test:browser -- ${{ matrix.engine }}
