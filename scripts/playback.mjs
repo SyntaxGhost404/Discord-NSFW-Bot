@@ -33,9 +33,13 @@ export async function playback(chromium, scenario, stream) {
         };
       });
       const requested = [];
+      let unavailable = false;
       await page.route(new URL('.', stream).href + '*', async (route) => {
         const file = new URL(route.request().url()).pathname.split('/').pop();
         requested.push(file);
+        if (unavailable && file === 'high.m3u8') {
+          return route.fulfill({ status: 410, headers: { 'Access-Control-Allow-Origin': '*' }, body: '' });
+        }
         if (!/^(?:video\.m3u8|high\.m3u8|high\d+\.ts)$/.test(file)) return route.fulfill({ status: 404 });
         return route.fulfill({
           status: 200, headers: { 'Access-Control-Allow-Origin': '*' },
@@ -55,6 +59,20 @@ export async function playback(chromium, scenario, stream) {
         assert.ok(requested.includes('high.m3u8') && requested.some((name) => name.endsWith('.ts')));
         assert.ok(!requested.includes('low.m3u8'), 'no low rendition request is allowed');
         console.log('Decoded 1280x720 on a 360px viewport. Lower rendition requests = 0.');
+        // A temporarily missing high stream must lead to a retry, never
+        // to a low stream request. Restore it and decode the retry as well.
+        unavailable = true;
+        requested.length = 0;
+        await go('/video/interrupted');
+        await page.locator('.video-body .notice button').waitFor({ timeout: 32_000 });
+        assert.ok(requested.includes('high.m3u8') && !requested.includes('low.m3u8'));
+        assert.equal(await page.locator('.stream-actions a').getAttribute('href'), stream);
+        unavailable = false;
+        await page.locator('.video-body .notice button').click();
+        await page.waitForFunction(() => document.querySelector('video')?.readyState >= 2);
+        assert.deepEqual(await video.evaluate((el) => [el.videoWidth, el.videoHeight]), [1280, 720]);
+        assert.ok(!requested.includes('low.m3u8'));
+        console.log('Failed full rendition recovered without requesting a lower rendition.');
         await page.locator('.detail-bar button').click();
         await gone('.detail');
         assert.equal(await page.locator('video').count(), 0);

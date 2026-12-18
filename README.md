@@ -1,153 +1,162 @@
 # Cosplay Viewer
 
-A mobile-first, ad-free viewer for hentai-cosplay-xxx.com that runs on the
-Cloudflare Workers Free plan. It shows the site's albums and videos without
-the site's ads, pop-ups, trackers, or scripts. Adults only.
+A mobile and desktop viewer for hentai-cosplay-xxx.com, served by a Cloudflare
+Worker with static assets. The browser asks for age confirmation before it
+requests any listings, details or media. Local storage remembers the answer
+when available. The gate is an age prompt. Anyone with the deployed address
+can reach the site.
 
-## What it does
+## Using the viewer
 
-- **Age gate first.** A full-screen check asks visitors to confirm they are 18
-  or older before anything is fetched or shown. The answer is kept on the
-  device, so each browser asks once.
-- **Feed.** Covers, titles, and dates in a grid that keeps loading as you
-  scroll, in any of the site's eleven orders: most recent, most popular, most
-  downloaded, most liked, most bookmarked, recently popular, recent downloads,
-  recent likes, recent bookmarks, most recent videos, and most popular videos.
-  The download, like, and bookmark rankings also come per day, week, month,
-  or year.
-- **Search** across album names, with the number of results.
-- **Albums on one page.** Every photo of an album at full size, in the
-  album's order, in one continuous list, even for albums with more than 1,600
-  photos. Photos load as they come near the screen.
-- **Photo viewer.** Swipe between photos, pinch or double tap to zoom, drag to
-  pan, and swipe down to close. With a mouse and keyboard: arrow keys, Escape,
-  the wheel to move between photos, and Ctrl with the wheel to zoom.
-- **Videos** play in the browser's own player where it supports HLS streams
-  (Safari on iPhone, iPad, and Mac, and Chrome on Android). Other browsers
-  show the poster and a short note.
-- **Feels like an app.** The back button and back gesture close the photo
-  viewer, the sort sheet, and the album in that order, a swipe from the left
-  edge goes back, and every feed, search, album, and video has its own link.
-  It can be added to the home screen.
+- Browse the eleven album and video orders. The download, like and bookmark
+  rankings also support daily, weekly, monthly and yearly ranges. The grid
+  loads the next page as you approach it. A Load more button takes over if
+  intersection observers are unavailable.
+- Search album names. Closing search returns to the previous ranking.
+  The viewer hides unreliable totals on searches that return a few items
+  per page and stops when the source keeps returning the same items.
+- Open an album for a continuous list of original photos in story order.
+  Tap a photo for full screen. Swipe sideways to turn pages, pinch or
+  double tap to zoom, drag to pan and swipe vertically to close. A mouse can
+  drag or scroll between photos. Ctrl and the wheel zoom the image.
+- Use the arrow keys and Escape in the photo viewer. Back and Forward work
+  through the sort picker, album and photo. Closing a photo returns focus to
+  that photo. Opening a direct detail link skips the feed until you return.
+- Video pages expose the source stream for external players. Copy stream
+  link is available on browsers with clipboard access.
+- The app supports reduced motion, landscape screens, device safe areas and
+  installation from the browser's home screen menu.
 
-## Privacy and safety
+## Original media
 
-- The page loads only its own files. Its Content Security Policy allows
-  scripts and styles from the app alone, images only from the site's image
-  servers, and video only from its video servers. There are no inline
-  scripts, third-party scripts, web fonts, or analytics.
-- The Worker reads a fixed set of pages on the site (lists, search results,
-  album story pages, and video pages) and returns only the fields the app
-  shows, as JSON. It never passes on the site's HTML or scripts. Unknown
-  sorts, ranges, pages, and album names are refused before the site is
-  contacted, so the Worker cannot be used as an open proxy.
-- Every image and stream address the Worker returns must match the site's
-  image or video servers; anything else is dropped.
-- Photos and video load straight from those servers, without a referrer.
-  They see your IP address, as with any image on the web.
-- Pages ask search engines not to index them, and the app cannot be framed by
-  other sites.
+Covers and posters use the original CDN path. Both cover fields point to
+the same original so existing clients can use the API. There are no smaller
+image candidates, resizing services, re-encodes or thumbnail retries. The
+grid crops its preview visually. Album photos and the viewer show the whole
+image.
 
-## How it works
+Albums over 100 photos keep one focusable place for each photo. The app
+mounts full-resolution images near the viewport and releases distant image
+elements while retaining the measured aspect ratios. The lightbox keeps the
+current photo and its two neighbors.
 
-- `public/` is the app: plain HTML, CSS, and JavaScript modules with no build
-  step. Workers static assets serve it at no cost, and any path that is not a
-  file serves `index.html`, so links such as `/album/<slug>` work.
-- `src/worker.js` runs only for `/api/*` (`run_worker_first` in
-  `wrangler.jsonc`):
-  - `GET /api/feed?sort=<sort>&range=<day|week|month|year>&page=<n>`
-  - `GET /api/search?q=<text>&page=<n>`
-  - `GET /api/album/<slug>`
-  - `GET /api/video/<slug>`
-- Each API request reads one page from the site. A list page holds 20 items.
-  Albums come from the site's story view, which names every photo at once,
-  so an album of any size takes one request.
-- `src/parse.js` reads those pages with plain string scans. In local
-  measurements, the story page of a 1,626 photo album (about 1 MB) parses in
-  about 5 ms on a cold start and 2 ms after that, within the Free plan's
-  10 ms CPU limit.
-- Lists are cached for 2 minutes and albums and videos for a day: the Worker
-  asks Cloudflare's cache to keep the site's pages where edge caching applies,
-  and browsers reuse the answers for the same time. A page the site says it
-  does not have is kept for a minute, and errors are never cached, so a
-  passing problem on the site does not stick. The app also keeps answers in
-  memory while it is open, except ones that may soon change.
+Video pages use the highest declared source by image size, then bitrate
+and frame rate when known. Native HLS players get the highest complete
+rendition of a readable simple master. If a playlist cannot be inspected
+or depends on separate audio, subtitles or session tags, the native player
+receives the original playlist and manages its own rendition choice.
+Browsers without native HLS can use the locally served hls.js player when
+Media Source, compatible codecs and CDN cross-origin access are available.
+It selects the highest playable level before loading fragments and disables
+bandwidth, frame rate and viewport based downscaling. An unavailable stream
+offers a retry and the original link.
 
-## When things go wrong
+The Worker never relays or transcodes the media. Availability and native
+adaptive selection ultimately depend on the source CDN and the browser.
+A successful metadata request alone cannot verify playback on a device.
 
-The viewer says what actually happened, as far as it can tell, instead of
-one catch-all message, and offers Try again only where that can help.
+## Request flow
 
-- **Searches.** "The site found no albums" when the site answered with an
-  empty results page, with a hint that fits what was typed (one letter, a
-  symbol, several words). "The site didn't return a results page" when the
-  site answered "not found", as it does for some searches; the site gives no
-  reason, so the viewer does not guess one, and it does not reword searches
-  to get around it. Searches with no letters or numbers are explained without
-  asking the site.
-- **Searches the site limits.** For some searches the site sends a couple of
-  albums per page while claiming thousands of results, a total that changes
-  from page to page. The viewer says the results fill in slowly, hides the
-  unreliable count, spaces out its requests, and keeps reading past the
-  albums the site repeats.
-- **Sorts and rankings.** An empty ranking says which range is empty ("Nothing
-  ranked today yet"). A list that keeps repeating itself stops, and says why.
-- **Failures.** Offline, a site that is slow, down, or turning requests
-  away, and the viewer being over its own request limit are each named. A
-  list that failed offline loads again by itself once the browser is back
-  online.
-- **Albums and videos.** A removed album or video says so, with no Try
-  again. An album without photos and a video page without a stream say so
-  too, and a stream that fails while playing can be loaded again.
-- **Images.** A photo that fails to load says so and loads again on a tap,
-  in the album and in the photo viewer. If several fail and none loads, a
-  note says the site's image server is refusing them. A cover tries the
-  other size before giving up.
-- **Pages the viewer cannot read.** When the site sends a page the parser
-  does not understand, the viewer says so and logs it to the Worker's logs
-  (`Unreadable list page`, `Unreadable page`), the sign that `src/parse.js`
-  needs an update.
-- **The age gate** says the answer is saved only when the browser can save
-  it.
+Workers static assets serve `public/`. Unknown page routes load
+`index.html`. The `run_worker_first` rule sends only `/api/*` through
+`src/worker.js`. The browser renders plain data with DOM nodes. Source HTML
+and source scripts never enter the page.
 
-## Deploy
+| Browser request | Page the Worker reads | Result |
+| --- | --- | --- |
+| `GET /api/feed?sort=recent&page=1` | `/search/` or the selected ranking in `src/source.js` | Main list, original covers and pagination |
+| `GET /api/search?q=...&page=1` | `/search/keyword/<encoded query>/` | Matching albums and result state |
+| `GET /api/album/<slug>` | `/story/<slug>/` | One folder and the ordered, unique original filenames |
+| `GET /api/video/<slug>` | `/video/<slug>/` | Title, original poster and HLS address |
 
-You need Node.js 22.12 or newer and a Cloudflare account. The Free plan is
-enough, and there are no secrets or bindings to set up.
+- The default listing page has no page suffix. Later pages append
+  `/page/<n>/`. Ranked downloads, likes and bookmarks accept `range` values
+  of `day`, `week`, `month` or `year`. The client and Worker share Unicode
+  search normalization.
+- `src/parse.js` isolates the main list from sidebar lists. The album parser
+  stays inside the AMP story and its image folder. The video parser prefers
+  the site's main player. Only known hosts and media paths are accepted.
+- The Worker allows three same-site redirects, limits decoded HTML to 8 MiB
+  and shares a nine-second deadline across all attempts. It can retry one
+  broken connection or temporary gateway failure. It leaves blocks, rate
+  limits and responses with a retry delay alone.
+- The browser retains up to 80 recent metadata requests, shares concurrent
+  requests and honors the remaining cache lifetime. Typical lifetimes are
+  two minutes for listings, a day for successful albums, ten minutes for
+  ordinary video metadata and one minute for missing details. Signed video
+  addresses bypass storage. An explicit retry asks for a fresh page.
+- Worker static asset headers restrict scripts and styles to this site.
+  The browser requests media directly from the source CDNs without sending
+  a referrer. The local HLS library uses its own same-origin worker.
+
+## Recovery
+
+The viewer distinguishes empty results, missing pages, repeated pages,
+connection failures, upstream refusals and unrecognized markup. It retries
+interrupted requests when the browser comes online. A failed cover gets one
+fresh attempt using the original URL. An outage banner can retry the failed
+images in place. Tap an individual failed photo to try it again.
+
+If the source changes its HTML, inspect `Unreadable list page` or
+`Unreadable page` events in the Worker logs and update `src/parse.js` with
+a corresponding fixture. The source can also deny individual CDN requests
+even while the metadata endpoints are healthy.
+
+## Development and testing
+
+Use Node.js 22.12 or later. CI uses Node 24 and Ubuntu 24.04. Wrangler runs
+`npm run build` to copy the pinned player, its worker and the license into
+`public/vendor/`. The generated files stay out of Git.
 
 ```sh
 npm ci
+npm run validate
+npx playwright install --with-deps chromium firefox webkit
+npm run test:browser
+npm run dev
+```
+
+`npm run validate` runs the repository's static checks and Vitest suites in
+workerd. Browser tests run the real frontend, Worker and parser on fixture
+HTML, including a 1,626-photo story. They intercept remote resources.
+To verify real multivariant HLS decoding, install Chrome and FFmpeg and run
+`TEST_HLS=1 npm run test:browser -- chromium`. It generates a four-second
+test pattern, checks the decoded dimensions on a phone-sized viewport and
+fails on any lower rendition request. It then forces a high-stream outage
+and verifies that a retry restores the same full resolution.
+
+With the local server running, `npm run smoke` compares packaged files by
+SHA-256, checks four entry routes, response headers and API errors. Ordinary
+tests use no live content. For a live preview, authenticate Wrangler and run
+`npx wrangler dev --remote`, then `npm run smoke -- http://127.0.0.1:8787 --live`
+from another shell. The optional `scripts/source-check.mjs` remote dev entry
+can also inspect the upstream playlist structure at `/api/check`. Production
+uses only `src/worker.js`.
+
+## Deployment
+
+```sh
+npm ci
+npm run validate
 npx wrangler login
 npm run deploy
 ```
 
-Wrangler prints the app's `workers.dev` address. To use your own domain, add a
-custom domain to the `cosplay-viewer` Worker in the Cloudflare dashboard.
+Wrangler publishes `cosplay-viewer` on the account's workers.dev subdomain.
+The running app needs no runtime credentials. For unattended publishing,
+provide `CLOUDFLARE_API_TOKEN` only to the deployment process. When multiple
+accounts are available, specify `CLOUDFLARE_ACCOUNT_ID`. Never place either
+value in browser code.
 
-Workers Cache (`"cache": { "enabled": true }` in `wrangler.jsonc`) could
-answer repeated API requests without running the Worker, but it also makes
-every request count toward the plan's daily request limit, including requests
-for the app's own files, which are otherwise free. It is off for that reason.
-
-## Development
-
-```sh
-npm run dev       # local server at http://localhost:8787
-npm test          # Worker, parser, and client tests in workerd
-npm run check     # static checks
-npm run validate  # both
-```
-
-Tests mock every outbound request, so they never reach the site.
-`npm run check` enforces the app's rules: no en or em dashes and no emoji in
-any file, no accent colors in the banned hues (pink, purple, violet, blue,
-and orange), no `innerHTML` or similar APIs, only local scripts in the page,
-no third-party hosts, and no secrets in files that would be committed.
+Run `npm run smoke -- https://cosplay-viewer.<subdomain>.workers.dev`
+with the published address to verify the release. The remote check includes
+all eleven feed orders, search, pagination, a weekly ranking and sample
+album and video metadata. Direct CDN HEAD results are reported separately.
 
 ## Design notes
 
 - **Continuous curvature.** Every container, card, button, chip, sheet,
-  badge, and photo has squircle corners: a short circular arc eased into each
+  badge, and photo uses a short circular arc eased into each
   straight edge by curves, so the curvature changes gradually instead of
   jumping where the edge meets the corner (smoothing 0.6). Browsers that
   support `corner-shape: squircle` draw them natively, with the radius scaled
@@ -160,21 +169,7 @@ no third-party hosts, and no secrets in files that would be committed.
 - **Type and icons.** The system font, inline SVG icons drawn for this app,
   and short labels.
 
-## Limits
-
-- The app depends on the site's markup. If the site changes its pages,
-  `src/parse.js` needs an update; the tests describe the markup it expects.
-- Video needs a browser that plays HLS on its own, because the site's streams
-  do not allow other players to load them.
-- The site's image servers block some automated browsers. Regular browsers
-  are not affected.
-
-## Personal use
-
-This is a personal viewer for content hosted by hentai-cosplay-xxx.com. It
-does not host, store, or change that content. Respect the site's terms and
-the laws where you live.
-
 ## License
 
-[MIT](LICENSE)
+The viewer uses the [MIT license](LICENSE). The packaged hls.js player is
+Apache-2.0 licensed. Its license ships at `/vendor/hls.LICENSE.txt`.

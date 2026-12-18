@@ -192,7 +192,7 @@ function start() {
   }
 
   addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || event.defaultPrevented || !detail || overlay || history.state?.overlay) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || document.fullscreenElement || !detail || overlay || history.state?.overlay) return;
     event.preventDefault();
     back();
   });
