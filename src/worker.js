@@ -30,6 +30,9 @@ const UPSTREAM_HEADERS = Object.freeze({
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
 });
 const UPSTREAM_TIMEOUT_MS = 9_000;
+// A cold keyword query can outlast an ordinary listing. Leave another
+// four seconds for the browser to receive the result within its deadline.
+const SEARCH_TIMEOUT_MS = 14_000;
 const MAX_HTML_BYTES = 8 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
 // Seconds that browsers and Cloudflare may reuse an answer. A page the site
@@ -112,9 +115,9 @@ function sourceLocation(location, base) {
 // Follow only same-origin redirects and give one temporary gateway or
 // transport failure a second chance within the original deadline. Never
 // retry refusals, challenges, rate limits or a server's Retry-After reply.
-async function upstream(url, ttl, refresh) {
-  const deadline = Date.now() + UPSTREAM_TIMEOUT_MS;
-  const signal = AbortSignal.timeout(UPSTREAM_TIMEOUT_MS);
+async function upstream(url, ttl, refresh, timeout = UPSTREAM_TIMEOUT_MS) {
+  const deadline = Date.now() + timeout;
+  const signal = AbortSignal.timeout(timeout);
   let cache = refresh || ttl === 0
     ? { cache: 'no-store' }
     : { cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': ttl, 404: MISSING_TTL, '400-403': 0, '405-599': 0 } } };
@@ -186,7 +189,7 @@ function listAnswer(body) {
 async function listing(source, page, kind, refresh) {
   let html;
   try {
-    html = await upstream(source, LIST_TTL, refresh);
+    html = await upstream(source, LIST_TTL, refresh, kind === 'search' ? SEARCH_TIMEOUT_MS : UPSTREAM_TIMEOUT_MS);
   } catch (error) {
     if (!(error instanceof HttpError) || error.status !== 404) throw error;
     const state = page > 1 ? 'end' : kind === 'search' ? 'refused' : 'missing';

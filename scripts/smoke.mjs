@@ -151,7 +151,10 @@ async function live() {
     }
   }
   console.log('Direct CDN HEAD from this runner', JSON.stringify(availability));
-  assert.ok(summary.recent === 'ok' && summary.videos === 'ok', 'The live source feeds are unavailable');
+  for (const key of [...Object.keys(SORTS), 'weekly', 'next-page', 'search']) {
+    const state = key === 'search' ? summary.searchRetry ?? summary.search : summary[key];
+    assert.ok(['ok', 'end', 'empty'].includes(state), 'Could not read the live ' + key + ' route (' + state + ')');
+  }
   assert.ok(media.photo && media.playlist, 'The sampled album or video lacks original media');
 }
 

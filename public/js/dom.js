@@ -14,6 +14,10 @@ export function h(tag, props = {}, ...children) {
   return element;
 }
 
+export function originalLink(label, href = null) {
+  return h('a', { class: 'btn btn-secondary btn-small sq original-photo', href, hidden: !href, target: '_blank', rel: 'noopener noreferrer' }, label);
+}
+
 export function append(parent, ...children) {
   for (const child of children.flat(Infinity)) {
     if (child === null || child === undefined || child === false) continue;

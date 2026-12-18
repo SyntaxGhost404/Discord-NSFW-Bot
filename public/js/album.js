@@ -1,5 +1,5 @@
 import { api } from './api.js';
-import { clear, edgeSwipe, h } from './dom.js';
+import { clear, edgeSwipe, h, originalLink } from './dom.js';
 import { icon } from './icons.js';
 import { banner, imageWatch, noticeElement, problem, whenOnline } from './notices.js';
 import { day, NOTICE, photos, TEXT } from './text.js';
@@ -63,6 +63,7 @@ export function createAlbumView({ slug, summary, onBack, onOpenPhoto }) {
       frame.classList.add('failed');
       frame.setAttribute('aria-label', `${label(index)}. ${TEXT.photoMissing} ${TEXT.tapToRetry}`);
       frame.append(icon('missing', 28), h('span', { class: 'photo-note' }, TEXT.photoMissing), h('span', { class: 'photo-hint' }, TEXT.tapToRetry));
+      frame.parentElement?.append(originalLink(TEXT.openPhoto, album.base + album.files[index]));
       watch.failed();
     }, { once: true });
     frame.append(image);
@@ -85,6 +86,9 @@ export function createAlbumView({ slug, summary, onBack, onOpenPhoto }) {
 
   function retryImage(frame) {
     const index = Number(frame.dataset.index);
+    const link = frame.parentElement?.querySelector('.original-photo');
+    if (link === document.activeElement) frame.focus({ preventScroll: true });
+    link?.remove();
     frame.classList.remove('failed');
     frame.setAttribute('aria-label', label(index));
     clear(frame);
@@ -175,10 +179,11 @@ export function createAlbumView({ slug, summary, onBack, onOpenPhoto }) {
       pendingImages?.disconnect();
       removeEventListener('online', recoverImages);
     },
-    showPhoto(index) {
+    showPhoto(index, loaded = false) {
       const frame = list.children[index]?.querySelector('.photo');
       if (!frame || disposed) return;
-      attachImage(frame, index, true);
+      if (loaded && frame.classList.contains('failed')) retryImage(frame);
+      else attachImage(frame, index, true);
       frame.scrollIntoView({ block: 'center' });
       frame.focus({ preventScroll: true });
     },

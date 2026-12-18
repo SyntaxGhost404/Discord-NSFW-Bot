@@ -1,4 +1,4 @@
-import { containFocus, h, reducedMotion, settle } from './dom.js';
+import { containFocus, h, originalLink, reducedMotion, settle } from './dom.js';
 import { icon } from './icons.js';
 import { TEXT } from './text.js';
 
@@ -27,10 +27,14 @@ export function openLightbox({ base, files, index, requestClose, onChange }) {
   const makeImage = (slide) => {
     const image = h('img', { alt: '', decoding: 'async', draggable: 'false', referrerpolicy: 'no-referrer' });
     image.addEventListener('load', () => {
-      if (slide.image === image) slide.element.classList.remove('failed');
+      if (slide.image !== image) return;
+      slide.element.classList.remove('failed');
+      if (slide === centerSlide()) updateLink();
     });
     image.addEventListener('error', () => {
-      if (slide.image === image && image.getAttribute('src')) slide.element.classList.add('failed');
+      if (slide.image !== image || !image.getAttribute('src')) return;
+      slide.element.classList.add('failed');
+      if (slide === centerSlide()) updateLink();
     });
     return image;
   };
@@ -49,18 +53,20 @@ export function openLightbox({ base, files, index, requestClose, onChange }) {
     slide.image.replaceWith(fresh);
     slide.image = fresh;
     slide.element.classList.remove('failed');
+    if (slide === centerSlide()) updateLink();
     if (source) fresh.src = source;
   }
   const slides = [makeSlide(), makeSlide(), makeSlide()];
   const track = h('div', { class: 'lb-track' }, slides.map((slide) => slide.element));
   const stage = h('div', { class: 'lb-stage' }, track);
+  const original = originalLink(TEXT.openPhoto);
   const counter = h('span', { class: 'lb-counter sq', 'aria-live': 'polite' });
   const closeButton = h('button', { class: 'icon-btn sq', type: 'button', 'aria-label': TEXT.close }, icon('close'));
   const previousButton = h('button', { class: 'lb-nav lb-previous icon-btn sq', type: 'button', 'aria-label': TEXT.previous }, icon('back'));
   const nextButton = h('button', { class: 'lb-nav lb-next icon-btn sq', type: 'button', 'aria-label': TEXT.next }, icon('back'));
   const root = h('div', { class: 'lightbox', role: 'dialog', 'aria-modal': 'true', 'aria-label': TEXT.photoViewer, tabindex: '-1' },
     stage,
-    h('div', { class: 'lb-top' }, closeButton, counter),
+    h('div', { class: 'lb-top' }, closeButton, original, counter),
     previousButton,
     nextButton);
 
@@ -70,6 +76,14 @@ export function openLightbox({ base, files, index, requestClose, onChange }) {
   const width = () => stage.clientWidth || innerWidth;
   const height = () => stage.clientHeight || innerHeight;
   const centerSlide = () => slides[1];
+
+  function updateLink() {
+    const failed = centerSlide().element.classList.contains('failed');
+    if (!failed && document.activeElement === original) closeButton.focus({ preventScroll: true });
+    original.hidden = !failed;
+    if (failed) original.href = base + files[current];
+    else original.removeAttribute('href');
+  }
 
   function setTrack(offset, animate) {
     track.classList.toggle('animate', Boolean(animate) && !reducedMotion());
@@ -152,6 +166,7 @@ export function openLightbox({ base, files, index, requestClose, onChange }) {
     if ((focus === previousButton && previousButton.hidden) || (focus === nextButton && nextButton.hidden)) {
       closeButton.focus({ preventScroll: true });
     }
+    updateLink();
     onChange?.(current);
   }
 
@@ -402,6 +417,9 @@ export function openLightbox({ base, files, index, requestClose, onChange }) {
     element: root,
     get index() {
       return current;
+    },
+    get loaded() {
+      return centerSlide().image.naturalWidth > 0;
     },
     async close() {
       if (closed) return;

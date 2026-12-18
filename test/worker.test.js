@@ -356,6 +356,18 @@ describe('refresh and metadata lifetimes', () => {
 });
 
 describe('temporary source failures', () => {
+  it('gives keyword searches extra time while retaining one deadline per request', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      site();
+      await get('/api/feed');
+      await get('/api/search?q=keyword');
+      expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([9000, 14000]);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it('recovers once after a dropped connection or a gateway error', async () => {
     for (const fail of [() => new Response(null, { status: 502 }), () => { throw new TypeError('Dropped connection'); }]) {
       let first = true;

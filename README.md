@@ -77,7 +77,8 @@ and source scripts never enter the page.
   stays inside the AMP story and its image folder. The video parser prefers
   the site's main player. Only known hosts and media paths are accepted.
 - The Worker allows three same-site redirects, limits decoded HTML to 8 MiB
-  and shares a nine-second deadline across all attempts. It can retry one
+  and shares one deadline across all attempts. Keyword searches have 14
+  seconds and other pages have nine seconds. The Worker can retry one
   broken connection or temporary gateway failure. It leaves blocks, rate
   limits and responses with a retry delay alone.
 - The browser retains up to 80 recent metadata requests, shares concurrent
@@ -95,7 +96,8 @@ The viewer distinguishes empty results, missing pages, repeated pages,
 connection failures, upstream refusals and unrecognized markup. It retries
 interrupted requests when the browser comes online. A failed cover gets one
 fresh attempt using the original URL. An outage banner can retry the failed
-images in place. Tap an individual failed photo to try it again.
+images in place. Tap an individual failed photo to try it again, or follow
+Open original to the same file on the source CDN.
 
 If the source changes its HTML, inspect `Unreadable list page` or
 `Unreadable page` events in the Worker logs and update `src/parse.js` with

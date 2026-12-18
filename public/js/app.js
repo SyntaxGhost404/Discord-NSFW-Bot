@@ -163,7 +163,7 @@ function start() {
       closing.controller.close().then(() => {
         if (version !== navigation || overlay) return;
         if (closing.kind === 'photo' && detail?.view === closing.view) {
-          closing.view.showPhoto(closing.controller.index);
+          closing.view.showPhoto(closing.controller.index, closing.controller.loaded);
         } else if (closing.kind === 'sort' && !detail) {
           feed.element.querySelector('.chip-select')?.focus({ preventScroll: true });
         }

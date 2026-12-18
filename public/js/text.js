@@ -49,6 +49,7 @@ export const TEXT = Object.freeze({
   gateUnsaved: "This browser can't save your answer, so you'll be asked again.",
   video: 'Video',
   openStream: 'Open original stream',
+  openPhoto: 'Open original',
   copyStream: 'Copy stream link',
   copied: 'Link copied',
   copyFailed: 'Hold the original link to copy it.',

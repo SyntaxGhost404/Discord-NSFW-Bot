@@ -103,6 +103,19 @@ function fixtures() {
   };
 }
 
+// All history controls in these scenarios stay in the same document.
+// Some engines never send a new load event for a Back or Forward gesture.
+async function travel(page, step) {
+  const target = await page.evaluate((delta) => {
+    const expected = history.state.depth + delta;
+    window.viewerHistoryEvent = false;
+    addEventListener('popstate', () => { window.viewerHistoryEvent = true; }, { once: true });
+    history.go(delta);
+    return expected;
+  }, step);
+  await page.waitForFunction((expected) => window.viewerHistoryEvent && history.state.depth === expected, target);
+}
+
 async function scenario(browser, name, options, run) {
   const fx = fixtures();
   const context = await browser.newContext({ reducedMotion: 'reduce', ...options, serviceWorkers: 'block' });
@@ -197,17 +210,17 @@ async function suite(engine) {
       await page.keyboard.press('Escape');
       await gone('.lightbox');
       await focused('.photo[data-index="1"]');
-      await page.goForward();
+      await travel(page, 1);
       await counter(2);
-      await page.goBack();
+      await travel(page, -1);
       await gone('.lightbox');
       await page.setViewportSize(desktop.viewport);
-      await page.goBack();
+      await travel(page, -1);
       await gone('.detail');
       await focused('a[href="/album/demo-11"]');
       assert.equal(page.url(), site + '/?sort=downloads&range=week');
       assert.ok(Math.abs(await page.evaluate(() => scrollY) - scroll) <= 4);
-      await page.goForward();
+      await travel(page, 1);
       await visible('.detail.open');
       await page.locator('.detail-bar button').click();
       await gone('.detail');
@@ -223,18 +236,18 @@ async function suite(engine) {
       await page.keyboard.press('Escape');
       await gone('.sheet');
       await focused('.chip-select');
-      await page.goForward();
+      await travel(page, 1);
       await visible('.sheet.open');
       await page.getByRole('button', { name: 'Most liked', exact: true }).tap();
       await gone('.sheet');
       await page.getByRole('button', { name: 'This month' }).tap();
       await visible('.card');
       assert.equal(page.url(), site + '/?sort=likes&range=month');
-      await page.goForward();
+      await travel(page, 1);
       await visible('.sheet.open');
       assert.equal(page.url(), site + '/?sort=likes&range=month');
       assert.equal(await page.locator('.sheet [aria-pressed=true]').textContent(), 'Most liked');
-      await page.goBack();
+      await travel(page, -1);
       await gone('.sheet');
       await page.locator('[aria-label=Search]').tap();
       const input = page.locator('.search-input');
@@ -280,7 +293,7 @@ async function suite(engine) {
       await page.mouse.up();
       await page.waitForFunction(() => document.querySelector('.lb-counter')?.textContent === '2 / 1626');
       await page.setViewportSize({ width: 844, height: 390 });
-      await page.goBack();
+      await travel(page, -1);
       await gone('.lightbox');
       await focused('.photo[data-index="1"]');
       for (const index of [200, 550, 900, 1200, 1450]) {
@@ -322,6 +335,29 @@ async function suite(engine) {
       fx.release();
       await visible('.card');
       assert.equal(await page.locator('.detail').count(), 0);
+    });
+
+    await scenario(browser, 'failed photos keep original links and recover across views', mobile, async ({ page, fx, go, visible, gone, fit }) => {
+      const url = base + '2.jpg';
+      fx.failures.set(url, Infinity);
+      await go('/album/demo-1');
+      await visible('.photo-cell .original-photo');
+      assert.equal(await page.locator('.photo-cell .original-photo').getAttribute('href'), url);
+      await page.locator('.photo').first().tap();
+      await visible('.lightbox.open');
+      await page.keyboard.press('ArrowRight');
+      await visible('.lb-top .original-photo');
+      assert.equal(await page.locator('.lb-top .original-photo').getAttribute('href'), url);
+      await page.setViewportSize({ width: 320, height: 640 });
+      await fit();
+      fx.failures.delete(url);
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.querySelector('.lb-slide:nth-child(2) img')?.naturalWidth > 0);
+      assert.ok(await page.locator('.lb-top .original-photo').isHidden());
+      await page.keyboard.press('Escape');
+      await gone('.lightbox');
+      await visible('.photo.loaded[data-index="1"]');
+      assert.equal(await page.locator('.photo-cell .original-photo').count(), 0);
     });
 
     await scenario(browser, 'offline recovery and cover retry use original URLs', mobile, async ({ page, go, fx, visible }) => {
