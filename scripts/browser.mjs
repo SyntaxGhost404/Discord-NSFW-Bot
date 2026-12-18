@@ -131,6 +131,7 @@ async function scenario(browser, name, options, run) {
     console.error('FAIL', name, page.url(), fx.errors, await page.evaluate(() => ({
       active: document.activeElement?.className, classes: Array.from(document.querySelectorAll('.notice-title,.lb-counter')).map((el) => el.textContent),
       count: document.querySelectorAll('.card').length, state: history.state?.depth,
+      cover: document.querySelector('.cover')?.className,
     })).catch(() => null));
     throw error;
   } finally {
@@ -338,8 +339,7 @@ async function suite(engine) {
         dispatchEvent(new Event('online'));
         dispatchEvent(new Event('online'));
       });
-      await page.locator('.cover').first().locator('img').waitFor();
-      await page.waitForFunction(() => document.querySelector('.cover').classList.contains('loaded'));
+      await page.waitForFunction(() => document.querySelector('.cover')?.classList.contains('loaded'));
       assert.equal(fx.pages.get('/search/'), 1);
       assert.equal(fx.images.get(base + '50.webp'), 2);
       assert.equal(await page.locator('.cover img').first().getAttribute('src'), base + '50.webp');

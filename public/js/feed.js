@@ -52,34 +52,36 @@ function cover(item, watch) {
   if (item.cover?.large) {
     // Older HTTP cache entries may still name a resized video poster.
     const original = item.cover.large.replace(/\/p=[0-9x]+\//, '/');
-    const image = h('img', {
-      alt: '',
-      loading: 'lazy',
-      decoding: 'async',
-      referrerpolicy: 'no-referrer',
-      draggable: 'false',
-    });
-    image.addEventListener('load', () => {
-      frame.classList.add('loaded');
-      watch.loaded();
-    }, { once: true });
-    let retried = false;
-    image.addEventListener('error', () => {
-      if (!retried) {
-        retried = true;
-        const retry = () => {
-          if (image.isConnected) image.src = original;
-        };
-        if (navigator.onLine === false) whenOnline(retry);
-        else setTimeout(retry, 700);
-        return;
-      }
-      image.remove();
-      fail();
-      watch.failed();
-    });
-    image.src = original;
-    frame.append(image);
+    const loadOriginal = (retry = false) => {
+      const image = h('img', {
+        alt: '',
+        loading: 'lazy',
+        decoding: 'async',
+        referrerpolicy: 'no-referrer',
+        draggable: 'false',
+      });
+      image.addEventListener('load', () => {
+        frame.classList.add('loaded');
+        watch.loaded();
+      }, { once: true });
+      image.addEventListener('error', () => {
+        image.remove();
+        image.removeAttribute('src');
+        if (retry) {
+          fail();
+          watch.failed();
+          return;
+        }
+        // WebKit can keep a failed image broken when the same URL is
+        // reassigned. Retry in a new element without changing the asset.
+        const again = () => { if (frame.isConnected) loadOriginal(true); };
+        if (navigator.onLine === false) whenOnline(again);
+        else setTimeout(again, 700);
+      }, { once: true });
+      frame.prepend(image);
+      image.src = original;
+    };
+    loadOriginal();
   } else {
     fail();
   }
