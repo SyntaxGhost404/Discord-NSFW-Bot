@@ -755,6 +755,24 @@ img {
   object-fit: contain;
 }
 
+.stream-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+}
+
+.stream-actions .btn {
+  text-decoration: none;
+  width: auto;
+  min-height: 44px;
+}
+
+.stream-actions [role="status"]:empty {
+  display: none;
+}
+
 /* Photo viewer */
 
 .lightbox {

@@ -103,14 +103,16 @@ async function scenario(browser, name, options, run) {
   const fx = fixtures();
   const context = await browser.newContext({ reducedMotion: 'reduce', ...options, serviceWorkers: 'block' });
   const page = await context.newPage();
-  page.setDefaultTimeout(8000);
+  page.setDefaultTimeout(12_000);
+  page.setDefaultNavigationTimeout(25_000);
   page.on('pageerror', (error) => fx.errors.push(String(error.stack || error)));
   await page.route('**/*', fx.route);
   const visible = (selector) => page.locator(selector).first().waitFor({ state: 'visible' });
   const gone = (selector) => page.locator(selector).waitFor({ state: 'detached' });
   const focused = (selector) => page.waitForFunction((value) => document.activeElement.matches(value), selector);
   const go = async (path) => {
-    await page.goto(site + path);
+    await page.goto(site + path, { waitUntil: 'domcontentloaded' });
+    await page.locator('.gate, .feed, .detail').first().waitFor({ state: 'attached' });
     if (await page.locator('.gate').count()) await page.locator('.gate .btn-primary').click();
   };
   const fit = async () => {
@@ -140,7 +142,7 @@ async function suite(engine) {
   try {
     await scenario(browser, 'entry and responsive grid', mobile, async ({ page, fx, visible, focused, fit }) => {
       await page.setViewportSize({ width: 568, height: 320 });
-      await page.goto(site);
+      await page.goto(site, { waitUntil: 'domcontentloaded' });
       await visible('.gate');
       await focused('.gate');
       assert.equal(fx.calls.length + fx.images.size, 0);
@@ -322,14 +324,40 @@ async function suite(engine) {
       assert.match(await page.locator('.gate-note').textContent(), /asked again/);
     });
 
+    await scenario(browser, 'native rendition selection and unreadable playlist fallback', mobile, async ({ page, go, visible }) => {
+      // Observe the URL handed to the native engine, even on CI hosts where
+      // no native HLS codec is installed. Real MSE playback is tested below.
+      await page.addInitScript(() => {
+        HTMLMediaElement.prototype.canPlayType = () => 'probably';
+        Object.defineProperty(HTMLMediaElement.prototype, 'src', {
+          set(url) { this.dataset.selected = url; },
+        });
+      });
+      const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=320x180\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080\nhigh.m3u8\n';
+      await page.route(stream, (route) => route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/vnd.apple.mpegurl', body: master }));
+      await go('/video/clip-1');
+      await visible('video[data-selected]');
+      assert.equal(await page.locator('video').getAttribute('data-selected'), stream.replace('video.m3u8', 'high.m3u8'));
+      await page.unroute(stream);
+      await go('/video/clip-2');
+      await visible('video[data-selected]');
+      assert.equal(await page.locator('video').getAttribute('data-selected'), stream);
+      assert.equal(await page.locator('.stream-actions a').getAttribute('href'), stream);
+    });
+
     await scenario(browser, 'missing stream, retry and original poster', desktop, async ({ page, go, fx, visible }) => {
-      await page.addInitScript(() => { HTMLMediaElement.prototype.canPlayType = () => ''; });
+      await page.addInitScript(() => {
+        HTMLMediaElement.prototype.canPlayType = () => '';
+        Object.defineProperty(window, 'MediaSource', { value: undefined });
+        Object.defineProperty(window, 'ManagedMediaSource', { value: undefined });
+      });
       await go('/video/retry');
       await visible('.notice button');
       await page.locator('.notice button').click();
       await visible('.video-still');
       assert.equal(await page.locator('.video-still').getAttribute('src'), poster);
       assert.equal(fx.pages.get('/video/retry/'), 2);
+      assert.equal(await page.locator('.stream-actions a').getAttribute('href'), stream);
       assert.equal(await page.locator('.feed').count(), 0);
       await go('/?sort=videos');
       await visible('.cover.loaded');

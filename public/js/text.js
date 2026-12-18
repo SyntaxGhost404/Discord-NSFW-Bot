@@ -48,6 +48,10 @@ export const TEXT = Object.freeze({
   tapToRetry: 'Tap to try again.',
   gateUnsaved: "This browser can't save your answer, so you'll be asked again.",
   video: 'Video',
+  openStream: 'Open original stream',
+  copyStream: 'Copy stream link',
+  copied: 'Link copied',
+  copyFailed: 'Hold the original link to copy it.',
   photoViewer: 'Photo viewer',
   previous: 'Previous photo',
   next: 'Next photo',
@@ -100,9 +104,8 @@ export const NOTICE = Object.freeze({
   }),
   video: Object.freeze({
     noStream: { title: "This video isn't available to play.", hint: "The site's page has no stream for it." },
-    // The site's streams play only in browsers with HLS built in.
-    noHls: { title: "This browser can't play this video.", hint: "It plays in Safari, and in Chrome on Android." },
-    failed: { title: "The video didn't load.", hint: 'The stream may be busy. Try again.' },
+    noHls: { title: "This browser can't play this stream.", hint: 'Open the original link in an HLS player.' },
+    failed: { title: "The video didn't load.", hint: 'Try again, or use the original link in a player that supports HLS.' },
   }),
 });
 
