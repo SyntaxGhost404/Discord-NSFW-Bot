@@ -230,9 +230,8 @@ async function savedScenarios(browser, mobile, desktop) {
 
   await scenario(browser, 'Saved on mobile, sort, filter, search, reload and unsave', mobile, async ({ page, go, visible, gone, fit, fx }) => {
     await page.addInitScript(clipboard);
-    // The failure here is a missing stream. Let the player see that response
-    // before copying and saving, even on WebKit. The separate native HLS
-    // scenario still uses the unreadable cross-origin playlist.
+    // Wait for the missing stream on each visit. Otherwise WebKit can start
+    // the playlist request in a document that is already unloading.
     await page.route(stream, (route) => route.fulfill({ status: 410, headers: { 'Access-Control-Allow-Origin': '*' }, body: '' }));
     await go('/saved');
     await visible('.saved-feed .notice .notice-title');
@@ -254,6 +253,7 @@ async function savedScenarios(browser, mobile, desktop) {
     await page.locator('.save-item').tap();
     await page.reload();
     await visible('.save-item[aria-pressed=true]');
+    await visible('.video-body .notice');
     await go('/saved');
     await visible('.saved-feed .card');
     const calls = fx.calls.length;
@@ -291,6 +291,7 @@ async function savedScenarios(browser, mobile, desktop) {
     assert.deepEqual(await links(page), ['/video/shared']);
     await page.locator('a.card').tap();
     await visible('.detail.open');
+    await visible('.video-body .notice');
     await page.locator('.save-item').tap();
     await page.locator('.detail-back').tap();
     await gone('.detail');

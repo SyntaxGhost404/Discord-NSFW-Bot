@@ -124,8 +124,8 @@ jobs:
          github.event_name == 'push' &&
          github.repository == 'SyntaxGhost404/Discord-NSFW-Bot' &&
          github.ref == 'refs/heads/cosplay-viewer-resilience' &&
-         github.event.before == 'e1615e0b249163594a67b701f4956d8bf0c86324' &&
-         github.event.head_commit.message == 'Verify direct album links in a second Chrome tab'))
+         github.event.before == '0defe3c03f5e10e41845aa8aaff3b111b602b430' &&
+         github.event.head_commit.message == 'Wait for the video fixture on every Saved test visit'))
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
