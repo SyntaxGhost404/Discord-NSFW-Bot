@@ -28,6 +28,15 @@ const { subdomain } = await api(base + '/subdomain');
 if (!/^[a-z\d][a-z\d-]{0,62}$/.test(subdomain)) throw new Error('No usable workers.dev subdomain on this account.');
 const current = await api(base + '/scripts/cosplay-viewer/settings', true);
 console.log('Account and workers.dev access verified. Existing cosplay-viewer Worker =', Boolean(current));
+if (process.argv.includes('--deployed')) {
+  if (!current) throw new Error('The deployed Worker is missing.');
+  const { deployments } = await api(base + '/scripts/cosplay-viewer/deployments');
+  const versions = deployments[0]?.versions ?? [];
+  if (versions.length !== 1 || Number(versions[0].percentage) !== 100) throw new Error('The active release is not sending all traffic to one version.');
+  const active = versions[0].version_id;
+  if (process.env.PUBLISHED_VERSION && process.env.PUBLISHED_VERSION !== active) throw new Error('The active version differs from the published version.');
+  console.log('Active Cloudflare version', active, 'at 100% traffic.');
+}
 if (process.env.GITHUB_OUTPUT) {
   const { appendFileSync } = await import('node:fs');
   console.log('::add-mask::' + id);

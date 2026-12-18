@@ -1,5 +1,5 @@
-// Verify a built viewer using real HTTP. Local runs stay offline. For the
-// deployed Worker, also exercise the source contract without logging media,
+// Verify a built viewer via HTTP. Local runs stay offline unless --live
+// is passed. Also check the deployed source contract without logging media,
 // album names, search results or signed URLs.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -132,4 +132,4 @@ async function live() {
   assert.ok(media.photo && media.playlist, 'The sampled album or video lacks original media');
 }
 
-if (!local) await live();
+if (!local || process.argv.includes('--live')) await live();
