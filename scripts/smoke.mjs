@@ -37,12 +37,28 @@ assert.ok(ready, 'The expected app.js has not reached the target.');
 const assets = ['styles.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png',
   'icon-maskable-512.png', 'vendor/hls.js', 'vendor/hls.worker.js', 'vendor/hls.LICENSE.txt',
   ...(await readdir('public/js')).filter((name) => name.endsWith('.js')).map((name) => 'js/' + name)];
-for (const file of assets) {
+async function compareAsset(file) {
   const result = await request('/' + file);
-  assert.equal(result.status, 200, file);
-  if (file.endsWith('.js')) assert.match(result.headers.get('Content-Type') ?? '', /javascript/i, file);
-  assert.equal(digest(new Uint8Array(await result.arrayBuffer())), digest(await contents(file)), file + ' differs from the build');
+  const type = result.headers.get('Content-Type') ?? '';
+  const hash = digest(new Uint8Array(await result.arrayBuffer()));
+  const expectedHash = digest(await contents(file));
+  if (result.ok && hash === expectedHash && (!file.endsWith('.js') || /javascript/i.test(type))) return true;
+  console.log('Asset mismatch', file, result.status, type, result.headers.get('CF-Cache-Status') ?? 'none', 'hash match', hash === expectedHash);
+  return false;
 }
+
+// On a new hostname the files can become visible at different times. Wait
+// only for the missing files, and always require the original content hash.
+let pending = assets;
+for (let attempt = 0; pending.length && attempt < (local ? 1 : 5); attempt += 1) {
+  if (attempt) await delay(attempt * 2000);
+  const failed = [];
+  for (const file of pending) {
+    if (!await compareAsset(file)) failed.push(file);
+  }
+  pending = failed;
+}
+assert.deepEqual(pending, [], 'Missing or inconsistent static assets');
 
 const home = digest(await contents('index.html'));
 for (const path of ['/', '/?sort=downloads&range=week', '/album/viewer-check', '/video/viewer-check']) {

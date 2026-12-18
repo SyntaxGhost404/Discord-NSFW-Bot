@@ -59,18 +59,15 @@ jobs:
         env:
           TEST_HLS: '1'
 
-  release:
+  production-check:
     if: >-
       github.event_name == 'push' &&
       github.repository == 'SyntaxGhost404/Discord-NSFW-Bot' &&
       github.ref == 'refs/heads/cosplay-viewer-resilience' &&
-      github.event.before == '9ccce6cbb75ae97bdd6c99d2ffbc53ef2ac79b74' &&
-      github.event.head_commit.message == 'Publish verified viewer to Cloudflare'
-    needs: [verify, browser]
+      github.event.before == '0c0faac985751c2ce9360884f7f648214b5fe3bd' &&
+      github.event.head_commit.message == 'Check the published asset set and active version independently'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      WRANGLER_SEND_METRICS: "false"
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
         with:
@@ -80,42 +77,20 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Verify the deployment account
+      - run: npm run build
+      - name: Confirm which release is live
         id: target
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: node scripts/cloudflare.mjs
-      - name: Verify the candidate on a temporary Workers preview
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ steps.target.outputs.account }}
-        run: |
-          ./node_modules/.bin/wrangler dev --remote --ip 127.0.0.1 --port 8787 > "$RUNNER_TEMP/preview.log" 2>&1 &
-          runner=$!
-          trap 'kill "$runner" 2>/dev/null || true' EXIT
-          node scripts/smoke.mjs http://127.0.0.1:8787 --live
-      - name: Publish the checked Worker and static assets
-        id: publish
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ steps.target.outputs.account }}
-        run: |
-          set -o pipefail
-          ./node_modules/.bin/wrangler deploy --message "$GITHUB_SHA" | tee "$RUNNER_TEMP/release.log"
-          version=$(sed -nE 's/.*Current Version ID: ([a-f0-9-]{36}).*/\1/p' "$RUNNER_TEMP/release.log" | tail -1)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Verify the production site and live data
+          PUBLISHED_VERSION: e2d0779c-e0a2-44f2-abbf-6bfb2515af90
+        run: node scripts/cloudflare.mjs --deployed
+      - name: Compare the published package and exercise the API
         env:
           WORKER_URL: ${{ steps.target.outputs.url }}
         run: node scripts/smoke.mjs "$WORKER_URL"
-      - name: Check the active Cloudflare version
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ steps.target.outputs.account }}
-          PUBLISHED_VERSION: ${{ steps.publish.outputs.version }}
-        run: node scripts/cloudflare.mjs --deployed
-      - name: Inspect browser loading from the deployed site
+      - name: Exercise the production UI in Chrome
+        if: always() && steps.target.outcome == 'success'
         env:
           WORKER_URL: ${{ steps.target.outputs.url }}
         run: |
