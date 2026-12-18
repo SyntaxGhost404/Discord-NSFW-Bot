@@ -19,6 +19,22 @@ function expiresAt(headers, body) {
   return now + maxAge * 1000 - age;
 }
 
+const validString = (value) => typeof value === 'string' && value.length > 0;
+
+// Reject incomplete cached responses before they reach the renderer. An
+// invalid record must not poison the promise cache or strand a skeleton.
+function validAnswer(path, body) {
+  if (path.startsWith('/api/album/')) {
+    return Array.isArray(body.files) && (body.files.length === 0 || (validString(body.base) && body.files.every(validString)));
+  }
+  if (path.startsWith('/api/video/')) {
+    return (body.stream === null || validString(body.stream)) && (body.poster == null || validString(body.poster));
+  }
+  return Array.isArray(body.items) && body.items.every((item) =>
+    (item?.kind === 'album' || item?.kind === 'video') && /^[a-z0-9_-]{1,320}$/.test(item.slug ?? '')
+    && (item.cover == null || validString(item.cover.large)));
+}
+
 async function call(path, entry) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -41,9 +57,7 @@ async function call(path, entry) {
   if (!response.ok || !body || typeof body !== 'object') {
     throw failure(body?.error ?? (response.status === 429 ? 'busy' : 'server'), response.status);
   }
-  if (path.startsWith('/api/album/') && (!Array.isArray(body.files) || (body.files.length && !body.base))) throw failure('unreadable');
-  if (path.startsWith('/api/video/') && !Object.hasOwn(body, 'stream')) throw failure('unreadable');
-  if ((path.startsWith('/api/feed?') || path.startsWith('/api/search?')) && !Array.isArray(body.items)) throw failure('unreadable');
+  if (!validAnswer(path, body)) throw failure('unreadable');
   entry.expires = expiresAt(response.headers, body);
   return body;
 }

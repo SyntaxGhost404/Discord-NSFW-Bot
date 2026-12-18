@@ -345,6 +345,28 @@ async function suite(engine) {
       assert.equal(await page.locator('.cover img').first().getAttribute('src'), base + '50.webp');
     });
 
+    await scenario(browser, 'recover an image server outage without reloading metadata', mobile, async ({ page, go, fx, visible }) => {
+      for (let i = 50; i < 70; i += 1) fx.failures.set(base + i + '.webp', 2);
+      await go('/');
+      await visible('.card');
+      await page.locator('.card').nth(6).scrollIntoViewIfNeeded();
+      await visible('.feed .banner button');
+      await page.locator('.feed .banner button').tap();
+      await visible('.cover.loaded');
+      await page.locator('.feed .banner').waitFor({ state: 'hidden' });
+      assert.equal(fx.pages.get('/search/'), 1);
+      assert.equal(fx.images.get(base + '50.webp'), 3);
+      for (let i = 1; i <= 6; i += 1) fx.failures.set(base + i + '.jpg', 1);
+      await go('/album/demo-1');
+      await page.locator('button.photo').nth(3).scrollIntoViewIfNeeded();
+      await visible('.detail .banner button');
+      await page.locator('.detail .banner button').tap();
+      await visible('.photo.loaded[data-index="0"]');
+      await page.locator('.detail .banner').waitFor({ state: 'hidden' });
+      assert.equal(fx.pages.get('/story/demo-1/'), 1);
+      assert.equal(fx.images.get(base + '1.jpg'), 2);
+    });
+
     if (engine === 'chromium') {
       await scenario(browser, 'two-finger zoom, cancellation and edge gestures', mobile, async ({ page, context, go, visible, gone }) => {
         await go('/album/demo-1');

@@ -43,11 +43,18 @@ export function feedPath(state) {
 
 export const sameFeed = (a, b) => a.q === b.q && a.sort === b.sort && a.range === b.range;
 
-function cover(item, watch) {
+function cover(item, { images: watch, failedCovers }) {
   const frame = h('div', { class: 'cover sq' });
-  const fail = () => {
+  const fail = (tryAgain) => {
+    const missing = icon('missing', 26);
     frame.classList.add('failed');
-    frame.append(icon('missing', 26));
+    frame.append(missing);
+    if (tryAgain) failedCovers.add(() => {
+      if (!frame.isConnected) return;
+      missing.remove();
+      frame.classList.remove('failed');
+      tryAgain();
+    });
   };
   if (item.cover?.large) {
     // Older HTTP cache entries may still name a resized video poster.
@@ -68,7 +75,7 @@ function cover(item, watch) {
         image.remove();
         image.removeAttribute('src');
         if (retry) {
-          fail();
+          fail(() => loadOriginal(true));
           watch.failed();
           return;
         }
@@ -112,9 +119,9 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
     (item.kind === 'video' ? api.video(item.slug) : api.album(item.slug)).catch(() => {});
   }
 
-  function card(item, watch) {
+  function card(item, current) {
     const link = h('a', { class: 'card', href: `/${item.kind}/${item.slug}` },
-      cover(item, watch),
+      cover(item, current),
       h('span', { class: 'card-title' }, item.title),
       item.date ? h('span', { class: 'card-date' }, day(item.date)) : null);
     link.addEventListener('click', (event) => {
@@ -253,8 +260,18 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
 
   // Something that affects the whole list: covers the image server will not
   // send, or a search the site sends a few albums at a time.
+  function recoverCovers() {
+    if (!list) return;
+    list.resumeImages = !active;
+    if (active) {
+      const failed = [...list.failedCovers];
+      list.failedCovers.clear();
+      for (const retry of failed) retry();
+    }
+  }
+
   function renderBanner() {
-    if (list?.coversDown) notes.show(NOTICE.feed.coversDown);
+    if (list?.coversDown) notes.show(NOTICE.feed.coversDown, recoverCovers);
     else if (list?.limited) notes.show({ title: NOTICE.search.limited });
     else notes.hide();
   }
@@ -302,7 +319,7 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
           const key = `${item.kind}/${item.slug}`;
           if (current.seen.has(key)) continue;
           current.seen.add(key);
-          fragment.append(card(item, current.images));
+          fragment.append(card(item, current));
           current.count += 1;
         }
         grid.append(fragment);
@@ -353,6 +370,7 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
     if (!state.q) browseState = { ...state };
     searching = Boolean(state.q);
     const fresh = { page: 0, more: true, loading: false, error: null, outcome: null, limited: false, coversDown: false, stale: 0, total: null, count: 0, seen: new Set() };
+    fresh.failedCovers = new Set();
     fresh.images = imageWatch((failing) => {
       fresh.coversDown = failing;
       if (list === fresh) renderBanner();
@@ -383,6 +401,7 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
     }, { rootMargin: `0px 0px ${LOOKAHEAD}px 0px` }).observe(sentinel);
   }
 
+  addEventListener('online', recoverCovers);
   apply(state, { silent: true });
 
   return {
@@ -396,6 +415,7 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
       element.inert = !value;
       clearTimeout(nextTimer);
       if (!active) return;
+      if (list.resumeImages) recoverCovers();
       if (list.error?.code === 'offline' && navigator.onLine !== false) retry();
       else fillIfNeeded();
     },

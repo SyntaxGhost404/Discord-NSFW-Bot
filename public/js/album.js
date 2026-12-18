@@ -23,7 +23,7 @@ function header(summary, onBack) {
 export function createAlbumView({ slug, summary, onBack, onOpenPhoto }) {
   const top = header(summary, onBack);
   const notes = banner();
-  const watch = imageWatch((failing) => (failing ? notes.show(NOTICE.album.photosDown) : notes.hide()), PHOTOS_DOWN);
+  const watch = imageWatch((failing) => (failing ? notes.show(NOTICE.album.photosDown, recoverImages) : notes.hide()), PHOTOS_DOWN);
   const list = h('ol', { class: 'photos' });
   const status = h('div', { class: 'feed-status' });
   const element = h('section', { class: 'detail', 'aria-labelledby': `album-${slug}` }, top.element, notes.element, list, status);

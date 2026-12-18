@@ -62,16 +62,21 @@ export function noticeElement({ title, hint, retry = false }, onRetry = null) {
 export function banner() {
   const title = h('p', { class: 'notice-title' });
   const hint = h('p', { class: 'notice-hint' });
-  const element = h('div', { class: 'banner sq', role: 'status', hidden: true }, icon('info', 18), h('div', {}, title, hint));
+  let action = null;
+  const retry = retryButton(() => action?.());
+  const element = h('div', { class: 'banner sq', role: 'status', hidden: true }, icon('info', 18), h('div', {}, title, hint, retry));
   return {
     element,
-    show(notice) {
+    show(notice, onRetry = null) {
+      action = onRetry;
+      retry.hidden = !onRetry;
       title.textContent = notice.title;
       hint.textContent = notice.hint ?? '';
       hint.hidden = !notice.hint;
       element.hidden = false;
     },
     hide() {
+      action = null;
       element.hidden = true;
     },
   };

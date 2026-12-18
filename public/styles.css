@@ -587,6 +587,12 @@ img {
   margin-top: 1px;
 }
 
+.banner .btn {
+  width: auto;
+  min-height: 40px;
+  margin-top: 10px;
+}
+
 .banner p {
   margin: 0;
 }

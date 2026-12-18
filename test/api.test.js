@@ -76,3 +76,18 @@ describe('viewer request cache', () => {
     await expect(get()).resolves.toMatchObject(list);
   });
 });
+
+describe('damaged metadata', () => {
+  it('rejects malformed list items, files and posters before caching', async () => {
+    const request = vi.fn().mockResolvedValueOnce(answer({ items: [null] }))
+      .mockResolvedValueOnce(answer({ files: [null], base: 'folder/' }))
+      .mockResolvedValueOnce(answer({ stream: 'video.m3u8', poster: {} }))
+      .mockResolvedValueOnce(answer(list));
+    vi.stubGlobal('fetch', request);
+    await expect(api.feed({ sort: 'recent', page: 55 })).rejects.toMatchObject({ code: 'unreadable' });
+    await expect(api.album('bad-data')).rejects.toMatchObject({ code: 'unreadable' });
+    await expect(api.video('bad-data')).rejects.toMatchObject({ code: 'unreadable' });
+    await expect(api.feed({ sort: 'recent', page: 55 })).resolves.toMatchObject(list);
+    expect(request).toHaveBeenCalledTimes(4);
+  });
+});
