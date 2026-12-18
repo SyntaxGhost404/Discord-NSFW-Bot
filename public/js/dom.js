@@ -72,6 +72,9 @@ export function edgeSwipe(element, onBack) {
     element.style.transform = `translate3d(${drag.offset}px, 0, 0)`;
   });
   const release = (event) => {
+    // Transferring implicit touch capture from a child to this view also
+    // sends a bubbling lostpointercapture for the old target.
+    if (event.type === 'lostpointercapture' && event.target !== element) return;
     if (!drag || event.pointerId !== drag.id) return;
     const { active, offset, time } = drag;
     drag = null;

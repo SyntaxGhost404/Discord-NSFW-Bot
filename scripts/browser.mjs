@@ -323,6 +323,70 @@ async function suite(engine) {
       assert.equal(await page.locator('.detail').count(), 0);
     });
 
+    await scenario(browser, 'offline recovery and cover retry use original URLs', mobile, async ({ page, go, fx, visible }) => {
+      await page.addInitScript(() => {
+        window.connected = false;
+        Object.defineProperty(navigator, 'onLine', { get: () => window.connected });
+      });
+      await page.route('**/api/feed?*', (route) => route.abort('internetdisconnected'), { times: 1 });
+      fx.failures.set(base + '50.webp', 1);
+      await go('/');
+      await visible('.notice button');
+      assert.match(await page.locator('.notice .notice-title').textContent(), /offline/);
+      await page.evaluate(() => {
+        window.connected = true;
+        dispatchEvent(new Event('online'));
+        dispatchEvent(new Event('online'));
+      });
+      await page.locator('.cover').first().locator('img').waitFor();
+      await page.waitForFunction(() => document.querySelector('.cover').classList.contains('loaded'));
+      assert.equal(fx.pages.get('/search/'), 1);
+      assert.equal(fx.images.get(base + '50.webp'), 2);
+      assert.equal(await page.locator('.cover img').first().getAttribute('src'), base + '50.webp');
+    });
+
+    if (engine === 'chromium') {
+      await scenario(browser, 'two-finger zoom, cancellation and edge gestures', mobile, async ({ page, context, go, visible, gone }) => {
+        await go('/album/demo-1');
+        await visible('.photo.loaded');
+        await page.locator('.photo').first().tap();
+        await visible('.lightbox.open');
+        const session = await context.newCDPSession(page);
+        const send = (type, ...points) => session.send('Input.dispatchTouchEvent', {
+          type, touchPoints: points.map(([x, y], id) => ({ x, y, id })),
+        });
+        await send('touchStart', [155, 390], [235, 390]);
+        await send('touchMove', [120, 390], [270, 390]);
+        await send('touchMove', [95, 400], [300, 400]);
+        await send('touchEnd');
+        await visible('.lightbox.zoomed');
+        await page.touchscreen.tap(185, 400);
+        await page.touchscreen.tap(185, 400);
+        await page.waitForFunction(() => !document.querySelector('.lightbox.zoomed'));
+        await send('touchStart', [310, 400]);
+        await send('touchMove', [110, 400]);
+        await send('touchCancel');
+        assert.equal(await page.locator('.lb-counter').textContent(), '1 / 6');
+        await send('touchStart', [310, 400]);
+        await send('touchMove', [190, 400]);
+        await send('touchMove', [70, 400]);
+        await send('touchEnd');
+        await page.waitForFunction(() => document.querySelector('.lb-counter')?.textContent === '2 / 6');
+        await send('touchStart', [200, 350]);
+        await send('touchMove', [205, 495]);
+        await send('touchMove', [205, 610]);
+        await send('touchEnd');
+        await gone('.lightbox');
+        await send('touchStart', [18, 430]);
+        await send('touchMove', [130, 430]);
+        await send('touchMove', [270, 430]);
+        await send('touchEnd');
+        await gone('.detail');
+        await visible('.feed');
+        await session.detach();
+      });
+    }
+
     await scenario(browser, 'storage and observer fallbacks', mobile, async ({ page, go, visible, fx }) => {
       await page.addInitScript(() => {
         window.ResizeObserver = undefined;

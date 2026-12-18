@@ -37,6 +37,7 @@ export function openSheet({ label, body, requestClose }) {
     sheet.style.transform = `translateY(${drag.offset}px)`;
   });
   const release = (event) => {
+    if (event.type === 'lostpointercapture' && event.target !== grab) return;
     if (!drag || event.pointerId !== drag.id) return;
     const speed = drag.offset / Math.max(1, performance.now() - drag.time);
     const shouldClose = event.type === 'pointerup' && (drag.offset > 90 || (drag.offset > 20 && speed > 0.5));

@@ -264,6 +264,7 @@ export function openLightbox({ base, files, index, requestClose, onChange }) {
   });
 
   function finish(event) {
+    if (event.type === 'lostpointercapture' && event.target !== stage) return;
     if (!pointers.has(event.pointerId)) return;
     pointers.delete(event.pointerId);
     if (!gesture) return;
@@ -366,6 +367,11 @@ export function openLightbox({ base, files, index, requestClose, onChange }) {
 
   function onKey(event) {
     if (event.key === 'Tab') root.classList.remove('bare');
+    if ((event.key === 'Enter' || event.key === ' ') && event.target === root && centerSlide().element.classList.contains('failed')) {
+      event.preventDefault();
+      reload(centerSlide());
+      return;
+    }
     if (['Escape', 'ArrowRight', 'ArrowLeft'].includes(event.key)) event.preventDefault();
     if (event.key === 'Escape') requestClose();
     else if (event.key === 'ArrowRight') page(1);

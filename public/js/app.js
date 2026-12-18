@@ -119,7 +119,8 @@ function start() {
       requestClose: back,
       onPick: (sort) => back(() => {
         if (detail || overlay) return;
-        feed.apply({ q: '', sort, range: RANGED_SORTS.has(sort) ? feed.state.range : 'all' });
+        const next = { q: '', sort, range: RANGED_SORTS.has(sort) ? feed.state.range : 'all' };
+        if (!sameFeed(next, feed.state)) feed.apply(next);
         feed.element.querySelector('.chip-select')?.focus({ preventScroll: true });
       }),
     });

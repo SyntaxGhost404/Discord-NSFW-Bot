@@ -149,6 +149,12 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
       input.addEventListener('input', () => {
         clearButton.hidden = input.value === '';
       });
+      input.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape' || event.isComposing) return;
+        event.preventDefault();
+        closeSearch();
+        barRow.querySelector('[aria-label="' + TEXT.search + '"]')?.focus({ preventScroll: true });
+      });
       clearButton.addEventListener('click', () => {
         input.value = '';
         clearButton.hidden = true;
@@ -201,7 +207,11 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
       for (const range of Object.keys(RANGE_LABELS)) {
         const chip = h('button', { class: 'chip sq', type: 'button', 'aria-pressed': String(range === state.range) }, RANGE_LABELS[range]);
         chip.addEventListener('click', () => {
-          if (range !== state.range) apply({ ...state, range });
+          if (range === state.range) return;
+          apply({ ...state, range });
+          const selected = filters.querySelector('[aria-pressed=true]');
+          selected?.focus({ preventScroll: true });
+          selected?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
         });
         chips.push(chip);
       }
