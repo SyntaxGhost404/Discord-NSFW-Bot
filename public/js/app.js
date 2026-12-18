@@ -34,145 +34,160 @@ function start() {
   let feed = null;
   let detail = null;
   let overlay = null;
-  let opener = null;
-  let afterPop = null;
+  let afterBack = null;
+  let navigation = 0;
   const depth = () => history.state?.depth ?? 0;
 
-  // A reload can leave an overlay marker on this entry; start clean, under
-  // the address of what is shown.
+  // Direct entries (including reloads) have no in-app parent.
   history.replaceState({ depth: 0 }, '', addressOf(currentRoute()));
 
   function onStateChange(state) {
     history.replaceState(history.state, '', feedPath(state));
   }
 
-  function go(url, extra = {}) {
-    history.pushState({ depth: depth() + 1, ...extra }, '', url);
-    render();
-  }
-
-  function back() {
+  function back(then) {
+    if (afterBack) return;
     if (depth() > 0) {
-      history.back();
-      return;
-    }
-    history.replaceState({ depth: 0 }, '', feed ? feedPath(feed.state) : '/');
-    render();
-  }
-
-  function openOverlay(kind, build) {
-    history.pushState({ ...history.state, depth: depth() + 1, overlay: kind }, '', location.href);
-    overlay = { kind, controller: build(), lastIndex: null };
-  }
-
-  // Closes the open overlay through the history; `then` runs once it has.
-  function closeOverlay(then) {
-    if (history.state?.overlay) {
-      afterPop = then ?? null;
+      afterBack = typeof then === 'function' ? then : () => {};
       history.back();
     } else {
-      then?.();
+      history.replaceState({ depth: 0 }, '', feed ? feedPath(feed.state) : '/');
+      render();
     }
   }
 
   function onOpen(item, link) {
-    opener = link;
-    go(`/${item.kind}/${item.slug}`, { item: { kind: item.kind, slug: item.slug, title: item.title, date: item.date } });
+    if (detail || overlay || afterBack) return;
+    const { kind, slug, title, date } = item;
+    history.pushState({ depth: depth() + 1, item: { kind, slug, title, date } }, '', `/${kind}/${slug}`);
+    render(link);
   }
 
-  function onPickSort(current) {
-    if (overlay) return;
-    openOverlay('sort', () => openSortSheet({
-      current,
-      requestClose: () => closeOverlay(),
-      onPick: (sort) => closeOverlay(() => {
-        feed.apply({ q: '', sort, range: RANGED_SORTS.has(sort) ? feed.state.range : 'all' });
-      }),
-    }));
-  }
-
-  function onOpenPhoto({ base, files, index }) {
-    if (overlay) return;
-    let last = index;
-    openOverlay('photo', () => openLightbox({
-      base,
-      files,
-      index,
-      requestClose: () => closeOverlay(),
-      onChange: (position) => {
-        last = position;
-      },
-    }));
-    overlay.lastIndex = () => last;
+  // Store only the index. The album already owns the filenames, which can
+  // number in the thousands. Forward can reopen either kind of dialog.
+  function pushOverlay(kind, index) {
+    if (overlay || afterBack) return;
+    history.pushState({ ...history.state, depth: depth() + 1, overlay: kind, index }, '', location.href);
+    render();
   }
 
   function ensureFeed(state) {
     if (!feed) {
-      feed = createFeed({ initial: state, onOpen, onPickSort, onStateChange });
+      feed = createFeed({ initial: state, onOpen, onPickSort: () => pushOverlay('sort'), onStateChange });
       root.append(feed.element);
     } else if (!sameFeed(feed.state, state)) {
       feed.apply(state, { silent: true });
     }
   }
 
-  async function openDetail(route, summary, from) {
+  function openDetail(route, summary, from) {
     const create = route.kind === 'album' ? createAlbumView : createVideoView;
-    const view = create({ slug: route.slug, summary: summary?.slug === route.slug ? summary : null, onBack: back, onOpenPhoto });
+    const view = create({
+      slug: route.slug,
+      summary: summary?.slug === route.slug ? summary : null,
+      onBack: back,
+      onOpenPhoto: (index) => pushOverlay('photo', index),
+    });
     detail = { ...route, view, from };
     root.append(view.element);
-    document.documentElement.classList.add('locked');
-    requestAnimationFrame(() => view.element.classList.add('open'));
-    await settle(view.element, 450);
-    if (detail?.view !== view) return;
-    feed.element.inert = true;
-    // Opened from a card: focus Back, ready for the keyboard. Opened from a
-    // link or the history: focus the page itself, which shows no ring.
-    if (from) {
-      view.focusTarget?.focus({ preventScroll: true });
-    } else {
+    requestAnimationFrame(() => {
+      if (detail?.view !== view) return;
+      view.element.classList.add('open');
+      if (overlay) return;
+      // From a card, put the keyboard on Back. A direct link opens quietly.
       view.element.tabIndex = -1;
-      view.element.focus({ preventScroll: true });
-    }
+      (from ? view.focusTarget : view.element).focus({ preventScroll: true });
+    });
   }
 
   async function closeDetail() {
     const closing = detail;
     detail = null;
-    closing.view.destroy?.();
-    feed.element.inert = false;
-    document.documentElement.classList.remove('locked');
+    closing.view.element.inert = true;
+    closing.view.destroy();
     closing.view.element.classList.remove('open');
     await settle(closing.view.element, 450);
     closing.view.element.remove();
-    if (closing.from?.isConnected) closing.from.focus({ preventScroll: true });
+    if (detail || overlay) return;
+    const link = closing.from?.isConnected ? closing.from : feed?.element.querySelector(`a[href="/${closing.kind}/${closing.slug}"]`);
+    (link ?? feed?.element.querySelector('.wordmark'))?.focus({ preventScroll: true });
   }
 
-  function render() {
+  function showSort() {
+    const controller = openSortSheet({
+      current: feed.state.sort,
+      requestClose: back,
+      onPick: (sort) => back(() => {
+        if (detail || overlay) return;
+        feed.apply({ q: '', sort, range: RANGED_SORTS.has(sort) ? feed.state.range : 'all' });
+        feed.element.querySelector('.chip-select')?.focus({ preventScroll: true });
+      }),
+    });
+    overlay = { kind: 'sort', controller };
+  }
+
+  async function showPhoto(index, version) {
+    const view = detail.view;
+    // Forward can jump from the feed straight to an open photo. Wait for
+    // that specific album and ignore it if the user has already moved on.
+    const album = await view.ready;
+    if (version !== navigation || detail?.view !== view) return;
+    if (!album?.files.length) {
+      back();
+      return;
+    }
+    const controller = openLightbox({
+      base: album.base,
+      files: album.files,
+      index,
+      requestClose: back,
+      onChange: (position) => {
+        const state = history.state;
+        if (state?.overlay === 'photo' && state.index !== position) {
+          history.replaceState({ ...state, index: position }, '', location.href);
+        }
+      },
+    });
+    overlay = { kind: 'photo', controller, view };
+  }
+
+  function render(opener = null) {
+    const version = ++navigation;
     const route = currentRoute();
     const state = history.state ?? {};
-    if (overlay && state.overlay !== overlay.kind) {
-      const closing = overlay;
+    const sameDetail = detail && route.kind === detail.kind && route.slug === detail.slug;
+    const closing = overlay;
+    if (closing) {
       overlay = null;
-      closing.controller.close();
-      if (closing.lastIndex && detail) detail.view.showPhoto(closing.lastIndex());
+      closing.controller.close().then(() => {
+        if (version !== navigation || overlay) return;
+        if (closing.kind === 'photo' && detail?.view === closing.view) {
+          closing.view.showPhoto(closing.controller.index);
+        } else if (closing.kind === 'sort' && !detail) {
+          feed.element.querySelector('.chip-select')?.focus({ preventScroll: true });
+        }
+      });
     }
+
+    root.inert = Boolean(state.overlay);
+    document.documentElement.classList.toggle('locked', route.kind !== 'feed' || Boolean(state.overlay));
+    if (detail && !sameDetail) closeDetail();
     if (route.kind === 'feed') {
+      if (feed) feed.setActive(true);
       ensureFeed(route.state);
-      if (detail) closeDetail();
+      if (state.overlay === 'sort') showSort();
     } else {
-      ensureFeed(feed ? feed.state : readFeedState(''));
-      if (!detail || detail.kind !== route.kind || detail.slug !== route.slug) {
-        if (detail) closeDetail();
-        openDetail(route, state.item, opener);
-      }
+      // A shared link has no feed to preserve. Create it only on return.
+      if (!sameDetail) openDetail(route, state.item, opener);
+      if (state.overlay === 'photo' && route.kind === 'album') showPhoto(state.index, version);
     }
-    opener = null;
+    feed?.setActive(route.kind === 'feed' && !state.overlay);
   }
 
   addEventListener('popstate', () => {
+    const then = afterBack;
+    afterBack = null;
     render();
-    const then = afterPop;
-    afterPop = null;
     then?.();
   });
 

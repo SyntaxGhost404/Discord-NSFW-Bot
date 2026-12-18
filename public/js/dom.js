@@ -51,7 +51,7 @@ export function settle(element, timeout = 400) {
 export function edgeSwipe(element, onBack) {
   let drag = null;
   element.addEventListener('pointerdown', (event) => {
-    if (event.pointerType !== 'touch' || event.clientX > 28) return;
+    if (!event.isPrimary || event.pointerType !== 'touch' || event.clientX > 28 || event.target.closest('video')) return;
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now(), active: false, offset: 0 };
   });
   element.addEventListener('pointermove', (event) => {
@@ -90,4 +90,21 @@ export function edgeSwipe(element, onBack) {
   };
   element.addEventListener('pointerup', release);
   element.addEventListener('pointercancel', release);
+  element.addEventListener('lostpointercapture', release);
+}
+
+// Dialogs live next to #app. Keep keyboard traversal inside the open dialog,
+// including when a previous/next button is hidden on the first or last slide.
+export function containFocus(dialog) {
+  dialog.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab') return;
+    const controls = [...dialog.querySelectorAll('button:not(:disabled), a[href], input:not(:disabled)')]
+      .filter((el) => el.getClientRects().length && !el.closest('[inert]'));
+    const first = controls[0] ?? dialog;
+    const last = controls.at(-1) ?? dialog;
+    if (!controls.includes(event.target) || event.target === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
+  });
 }

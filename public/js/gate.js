@@ -1,4 +1,4 @@
-import { h } from './dom.js';
+import { containFocus, h } from './dom.js';
 import { TEXT } from './text.js';
 import { mark } from './mark.js';
 
@@ -56,5 +56,6 @@ export function ageGate(root, enter) {
   leave.addEventListener('click', () => location.replace('about:blank'));
   root.append(gate);
   // Focus the dialog itself so it is announced; the first Tab reaches the buttons.
+  containFocus(gate);
   gate.focus();
 }

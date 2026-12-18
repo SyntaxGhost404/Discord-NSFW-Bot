@@ -1,4 +1,4 @@
-import { h, settle } from './dom.js';
+import { containFocus, h, settle } from './dom.js';
 
 // A bottom sheet: slides up over a dim backdrop and closes from the
 // backdrop, Escape, or a downward drag on its top area. `requestClose` is
@@ -6,12 +6,14 @@ import { h, settle } from './dom.js';
 // through the browser history).
 
 export function openSheet({ label, body, requestClose }) {
-  const returnFocus = document.activeElement;
   const grab = h('div', { class: 'sheet-grab' }, h('div', { class: 'grabber sq' }), h('h2', { class: 'sheet-title' }, label));
   const sheet = h('section', { class: 'sheet sq', role: 'dialog', 'aria-modal': 'true', 'aria-label': label, tabindex: '-1' }, grab, body);
   const scrim = h('div', { class: 'scrim' });
   document.body.append(scrim, sheet);
+  containFocus(sheet);
+  sheet.focus({ preventScroll: true });
   requestAnimationFrame(() => {
+    if (closed) return;
     scrim.classList.add('open');
     sheet.classList.add('open');
   });
@@ -24,6 +26,7 @@ export function openSheet({ label, body, requestClose }) {
   // Drag down on the top area to close.
   let drag = null;
   grab.addEventListener('pointerdown', (event) => {
+    if (!event.isPrimary || event.button !== 0) return;
     drag = { id: event.pointerId, y: event.clientY, time: performance.now(), offset: 0 };
     grab.setPointerCapture(event.pointerId);
     sheet.classList.add('dragging');
@@ -44,6 +47,7 @@ export function openSheet({ label, body, requestClose }) {
   };
   grab.addEventListener('pointerup', release);
   grab.addEventListener('pointercancel', release);
+  grab.addEventListener('lostpointercapture', release);
 
   let closed = false;
   return {
@@ -51,12 +55,13 @@ export function openSheet({ label, body, requestClose }) {
     async close() {
       if (closed) return;
       closed = true;
+      sheet.inert = true;
+      scrim.style.pointerEvents = 'none';
       scrim.classList.remove('open');
       sheet.classList.remove('open');
       await settle(sheet);
       scrim.remove();
       sheet.remove();
-      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
     },
   };
 }

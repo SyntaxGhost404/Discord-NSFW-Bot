@@ -17,6 +17,8 @@ export function openSortSheet({ current, onPick, requestClose }) {
       return option;
     })));
   const sheet = openSheet({ label: TEXT.sort, body: h('div', { class: 'sheet-body' }, groups), requestClose });
-  requestAnimationFrame(() => sheet.element.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true }));
+  requestAnimationFrame(() => {
+    if (!sheet.element.inert) sheet.element.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: false });
+  });
   return sheet;
 }

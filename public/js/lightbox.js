@@ -1,4 +1,4 @@
-import { h, reducedMotion, settle } from './dom.js';
+import { containFocus, h, reducedMotion, settle } from './dom.js';
 import { icon } from './icons.js';
 import { TEXT } from './text.js';
 
@@ -22,7 +22,6 @@ const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 export function openLightbox({ base, files, index, requestClose, onChange }) {
   const count = files.length;
   let current = clamp(index, 0, count - 1);
-  const returnFocus = document.activeElement;
 
   // A photo that fails shows so, and loads again on a tap.
   const makeImage = (slide) => {
@@ -148,7 +147,9 @@ export function openLightbox({ base, files, index, requestClose, onChange }) {
   let paging = false;
 
   async function page(direction) {
-    if (paging) return;
+    if (paging || closed || pointers.size > 0) return;
+    clearTimeout(tapTimer);
+    lastTap = null;
     const target = current + direction;
     if (target < 0 || target >= count) {
       setTrack(0, true);
@@ -198,10 +199,15 @@ export function openLightbox({ base, files, index, requestClose, onChange }) {
   }
 
   stage.addEventListener('pointerdown', (event) => {
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (closed || paging || pointers.size >= 2 || (event.pointerType === 'mouse' && event.button !== 0)) return;
     stage.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pointers.size === 2) {
+      clearTimeout(tapTimer);
+      lastTap = null;
+      root.style.removeProperty('--backdrop');
+      root.classList.remove('moving');
+      applyZoom(false);
       startPinch();
     } else if (pointers.size === 1) {
       gesture = { type: 'pending', x: event.clientX, y: event.clientY, time: performance.now(), from: { ...zoom }, samples: [] };
@@ -294,6 +300,7 @@ export function openLightbox({ base, files, index, requestClose, onChange }) {
   }
   stage.addEventListener('pointerup', finish);
   stage.addEventListener('pointercancel', finish);
+  stage.addEventListener('lostpointercapture', finish);
 
   function tap(x, y) {
     if (centerSlide().element.classList.contains('failed')) {
@@ -320,7 +327,7 @@ export function openLightbox({ base, files, index, requestClose, onChange }) {
     image.style.transform = `translate3d(0, ${direction * height()}px, 0) scale(0.8)`;
     root.style.setProperty('--backdrop', '0');
     await settle(image, 300);
-    requestClose();
+    if (!closed) requestClose();
   }
 
   // Mouse wheel: Ctrl (or a trackpad pinch) zooms; otherwise it pages.
@@ -346,6 +353,8 @@ export function openLightbox({ base, files, index, requestClose, onChange }) {
   }, { passive: false });
 
   function onKey(event) {
+    if (event.key === 'Tab') root.classList.remove('bare');
+    if (['Escape', 'ArrowRight', 'ArrowLeft'].includes(event.key)) event.preventDefault();
     if (event.key === 'Escape') requestClose();
     else if (event.key === 'ArrowRight') page(1);
     else if (event.key === 'ArrowLeft') page(-1);
@@ -361,9 +370,10 @@ export function openLightbox({ base, files, index, requestClose, onChange }) {
   };
   addEventListener('resize', onResize);
 
+  containFocus(root);
   document.body.append(root);
   show(current);
-  requestAnimationFrame(() => root.classList.add('open'));
+  requestAnimationFrame(() => { if (!closed) root.classList.add('open'); });
   root.focus({ preventScroll: true });
 
   return {
@@ -374,12 +384,12 @@ export function openLightbox({ base, files, index, requestClose, onChange }) {
     async close() {
       if (closed) return;
       closed = true;
+      root.inert = true;
       clearTimeout(tapTimer);
       removeEventListener('resize', onResize);
       root.classList.remove('open');
       await settle(root, 250);
       root.remove();
-      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
     },
   };
 }

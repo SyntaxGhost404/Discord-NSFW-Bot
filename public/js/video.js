@@ -20,33 +20,54 @@ export function createVideoView({ slug, summary, onBack }) {
     body);
   edgeSwipe(element, onBack);
 
-  function reload() {
-    body.replaceChildren(skeleton());
-    load();
+  let disposed = false;
+  let cancelOnline = null;
+
+  function releasePlayer() {
+    const player = body.querySelector('video');
+    if (!player) return;
+    player.pause();
+    player.remove();
+    player.removeAttribute('src');
+    player.load();
   }
 
-  async function load() {
+  function reload() {
+    if (disposed) return;
+    cancelOnline?.();
+    releasePlayer();
+    body.replaceChildren(skeleton());
+    load(true);
+  }
+
+  async function load(refresh = false) {
     try {
-      const video = await api.video(slug);
+      const video = await api.video(slug, { refresh });
+      if (disposed) return;
+      const poster = video.poster?.replace(/\/p=[0-9x]+\//, '/') ?? null;
       title.textContent = video.title || summary?.title || '';
       if (!video.stream) {
-        body.replaceChildren(noticeElement({ ...NOTICE.video.noStream, retry: false }));
+        body.replaceChildren(noticeElement({ ...NOTICE.video.noStream, retry: true }, reload));
       } else if (canPlayHls()) {
-        const player = h('video', { class: 'video-frame sq', controls: true, playsinline: true, preload: 'metadata', poster: video.poster ?? null });
+        const player = h('video', { class: 'video-frame sq', controls: true, playsinline: true, preload: 'metadata', poster });
         // The stream itself can fail after the page loaded: say so, and
         // offer to load it again.
         player.addEventListener('error', () => {
-          if (player.isConnected) body.replaceChildren(noticeElement({ ...NOTICE.video.failed, retry: true }, reload));
+          if (disposed || !player.isConnected) return;
+          releasePlayer();
+          body.replaceChildren(noticeElement({ ...NOTICE.video.failed, retry: true }, reload));
+          cancelOnline = whenOnline(reload);
         }, { once: true });
         player.src = video.stream;
         body.replaceChildren(player);
       } else {
-        const still = video.poster ? h('img', { class: 'video-still', src: video.poster, alt: '', referrerpolicy: 'no-referrer' }) : null;
+        const still = poster ? h('img', { class: 'video-still', src: poster, alt: '', referrerpolicy: 'no-referrer' }) : null;
         body.replaceChildren(h('div', { class: 'video-frame sq unsupported' }, still), noticeElement({ ...NOTICE.video.noHls, retry: false }));
       }
     } catch (error) {
+      if (disposed) return;
       body.replaceChildren(noticeElement(problem(error, 'video'), reload));
-      if (error.code === 'offline') whenOnline(() => element.isConnected && reload());
+      if (error.code === 'offline') cancelOnline = whenOnline(reload);
     }
   }
 
@@ -57,7 +78,9 @@ export function createVideoView({ slug, summary, onBack }) {
     focusTarget: back,
     showPhoto() {},
     destroy() {
-      element.querySelector('video')?.pause();
+      disposed = true;
+      cancelOnline?.();
+      releasePlayer();
     },
   };
 }

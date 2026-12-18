@@ -6,9 +6,6 @@ import { mark } from './mark.js';
 import { banner, imageWatch, listOutcome, noticeElement, problem, searchable, whenOnline } from './notices.js';
 import { day, NOTICE, RANGE_LABELS, RANGED_SORTS, results, SORT_LABELS, TEXT } from './text.js';
 
-// Cover widths per layout: two columns on phones up to five on wide
-// screens. The browser picks the 305-pixel copy or the full image from it.
-const COVER_SIZES = '(min-width: 1280px) 248px, (min-width: 960px) 24vw, (min-width: 640px) 32vw, 48vw';
 // Start loading the next page this far before the end of the list.
 const LOOKAHEAD = 1600;
 const SKELETONS = 8;
@@ -52,11 +49,10 @@ function cover(item, watch) {
     frame.classList.add('failed');
     frame.append(icon('missing', 26));
   };
-  if (item.cover) {
+  if (item.cover?.large) {
+    // Older HTTP cache entries may still name a resized video poster.
+    const original = item.cover.large.replace(/\/p=[0-9x]+\//, '/');
     const image = h('img', {
-      src: item.cover.small,
-      srcset: `${item.cover.small} 305w, ${item.cover.large} ${item.kind === 'video' ? 604 : 1024}w`,
-      sizes: COVER_SIZES,
       alt: '',
       loading: 'lazy',
       decoding: 'async',
@@ -65,24 +61,24 @@ function cover(item, watch) {
     });
     image.addEventListener('load', () => {
       frame.classList.add('loaded');
-      watch?.loaded();
+      watch.loaded();
     }, { once: true });
-    // One size can fail where the other works (the site resizes covers on a
-    // separate service), so a cover tries the other size once.
-    let other = true;
+    let retried = false;
     image.addEventListener('error', () => {
-      if (other) {
-        other = false;
-        const next = image.currentSrc === item.cover.small ? item.cover.large : item.cover.small;
-        image.removeAttribute('srcset');
-        image.removeAttribute('sizes');
-        image.src = next;
+      if (!retried) {
+        retried = true;
+        const retry = () => {
+          if (image.isConnected) image.src = original;
+        };
+        if (navigator.onLine === false) whenOnline(retry);
+        else setTimeout(retry, 700);
         return;
       }
       image.remove();
       fail();
-      watch?.failed();
+      watch.failed();
     });
+    image.src = original;
     frame.append(image);
   } else {
     fail();
@@ -96,6 +92,9 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
   let browseState = state.q ? { q: '', sort: 'recent', range: 'all' } : { ...state };
   let searching = Boolean(state.q);
   let list = null;
+  let active = true;
+  let nextTimer = null;
+  let cancelOnline = null;
 
   const barRow = h('div', { class: 'bar-row' });
   const filters = h('div', { class: 'filters' });
@@ -106,6 +105,7 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
   const element = h('div', { class: 'feed' }, h('header', { class: 'bar feed-bar' }, barRow, filters), h('main', { class: 'feed-main' }, notes.element, grid, status, sentinel));
 
   function prefetch(item) {
+    if (!active) return;
     (item.kind === 'video' ? api.video(item.slug) : api.album(item.slug)).catch(() => {});
   }
 
@@ -214,7 +214,7 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
     list.outcome = null;
     list.more = true;
     if (list.page === 0) showSkeletons();
-    load();
+    load(true);
   }
 
   function renderStatus() {
@@ -253,8 +253,10 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
     return sentinel.getBoundingClientRect().top < innerHeight + LOOKAHEAD;
   }
 
-  async function load() {
-    if (!list || list.loading || !list.more || list.error || list.outcome) return;
+  async function load(refresh = false) {
+    if (!active || !list || list.loading || !list.more || list.error || list.outcome) return;
+    clearTimeout(nextTimer);
+    cancelOnline?.();
     const current = list;
     // The site matches only letters and numbers; say so without asking it.
     if (state.q && !searchable(state.q)) {
@@ -269,8 +271,8 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
     const page = current.page + 1;
     try {
       const data = state.q
-        ? await api.search({ q: state.q, page })
-        : await api.feed({ sort: state.sort, range: state.range === 'all' ? null : state.range, page });
+        ? await api.search({ q: state.q, page }, { refresh })
+        : await api.feed({ sort: state.sort, range: state.range === 'all' ? null : state.range, page }, { refresh });
       if (current !== list) return;
       if (current.page === 0) clear(grid);
       // Answers cached from before lists had a state are read by their
@@ -304,8 +306,8 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
       if (current.page === 0) clear(grid);
       current.error = error;
       if (error.code === 'offline') {
-        whenOnline(() => {
-          if (list === current && current.error?.code === 'offline') retry();
+        cancelOnline = whenOnline(() => {
+          if (active && list === current && current.error?.code === 'offline') retry();
         });
       }
     }
@@ -314,13 +316,22 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
     renderBanner();
     if (state.q) renderFilters();
     // A tall screen may still show the end of the list.
-    if (current.more && nearEnd()) {
-      if (current.limited) setTimeout(() => list === current && load(), LIMITED_PACE);
-      else requestAnimationFrame(load);
-    }
+    if (current.limited) current.nextAt = performance.now() + LIMITED_PACE;
+    fillIfNeeded();
+  }
+
+  function fillIfNeeded() {
+    if (!active || !list || list.loading || !list.more || !nearEnd()) return;
+    clearTimeout(nextTimer);
+    const expected = list;
+    nextTimer = setTimeout(() => {
+      if (list === expected && nearEnd()) load();
+    }, Math.max(0, (list.nextAt || 0) - performance.now()));
   }
 
   function apply(next, { silent = false } = {}) {
+    clearTimeout(nextTimer);
+    cancelOnline?.();
     state = { ...next };
     if (!state.q) browseState = { ...state };
     searching = Boolean(state.q);
@@ -350,7 +361,7 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
   }
 
   new IntersectionObserver((entries) => {
-    if (entries.some((entry) => entry.isIntersecting)) load();
+    if (entries.some((entry) => entry.isIntersecting)) fillIfNeeded();
   }, { rootMargin: `0px 0px ${LOOKAHEAD}px 0px` }).observe(sentinel);
 
   apply(state, { silent: true });
@@ -361,5 +372,13 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
       return state;
     },
     apply,
+    setActive(value) {
+      active = value;
+      element.inert = !value;
+      clearTimeout(nextTimer);
+      if (!active) return;
+      if (list.error?.code === 'offline' && navigator.onLine !== false) retry();
+      else fillIfNeeded();
+    },
   };
 }
