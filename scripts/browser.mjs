@@ -14,7 +14,7 @@ const base = IMAGE_HOST + '/upload/20260101/400/400001/';
 const poster = VIDEO_HOST + '/video/2026/0101/ABC/image-5.jpg';
 const stream = 'https://video03.videos-uploader.com/video/2026/0101/ABC/video.m3u8';
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="3200"><rect width="100%" height="100%" fill="gray"/></svg>';
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
+const types = { '.html': 'text/html', '.png': 'image/png', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
 const headers = Object.fromEntries((await readFile('public/_headers', 'utf8')).split('\n')
   .filter((line) => line.startsWith('  ') && line.includes(': '))
   .map((line) => [line.trim().split(': ')[0], line.slice(line.indexOf(': ') + 2)]));
@@ -303,6 +303,23 @@ async function suite(engine) {
       fx.release();
       await visible('.card');
       assert.equal(await page.locator('.detail').count(), 0);
+    });
+
+    await scenario(browser, 'storage and observer fallbacks', mobile, async ({ page, go, visible, fx }) => {
+      await page.addInitScript(() => {
+        window.ResizeObserver = undefined;
+        window.IntersectionObserver = undefined;
+        Object.defineProperty(window, 'localStorage', { get() { throw new Error('Storage disabled'); } });
+      });
+      await go('/?q=repeat');
+      await visible('.card');
+      await page.getByRole('button', { name: 'Load more', exact: true }).tap();
+      await page.getByRole('button', { name: 'Load more', exact: true }).tap();
+      await visible('.end');
+      assert.equal(fx.calls.filter((x) => x.href.includes('q=repeat')).length, 3);
+      await page.reload();
+      await visible('.gate');
+      assert.match(await page.locator('.gate-note').textContent(), /asked again/);
     });
 
     await scenario(browser, 'missing stream, retry and original poster', desktop, async ({ page, go, fx, visible }) => {

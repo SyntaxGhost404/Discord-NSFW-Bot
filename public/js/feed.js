@@ -100,6 +100,7 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
   const filters = h('div', { class: 'filters' });
   const grid = h('ul', { class: 'grid' });
   const status = h('div', { class: 'feed-status', 'aria-live': 'polite' });
+  const manualPaging = typeof IntersectionObserver !== 'function';
   const sentinel = h('div', { class: 'sentinel', 'aria-hidden': 'true' });
   const notes = banner();
   const element = h('div', { class: 'feed' }, h('header', { class: 'bar feed-bar' }, barRow, filters), h('main', { class: 'feed-main' }, notes.element, grid, status, sentinel));
@@ -229,6 +230,10 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
       // Stopping because the site kept repeating itself is not the end of
       // the list, and the viewer says so.
       status.replaceChildren(h('p', { class: 'end' }, list.repeating ? NOTICE.feed.repeating : state.q ? TEXT.endOfResults : TEXT.end));
+    } else if (manualPaging && list.page > 0) {
+      const next = h('button', { class: 'btn btn-secondary sq', type: 'button' }, TEXT.more);
+      next.addEventListener('click', () => load());
+      status.replaceChildren(next);
     } else {
       status.replaceChildren();
     }
@@ -321,7 +326,7 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
   }
 
   function fillIfNeeded() {
-    if (!active || !list || list.loading || !list.more || !nearEnd()) return;
+    if (manualPaging || !active || !list || list.loading || !list.more || !nearEnd()) return;
     clearTimeout(nextTimer);
     const expected = list;
     nextTimer = setTimeout(() => {
@@ -360,9 +365,11 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
     }
   }
 
-  new IntersectionObserver((entries) => {
-    if (entries.some((entry) => entry.isIntersecting)) fillIfNeeded();
-  }, { rootMargin: `0px 0px ${LOOKAHEAD}px 0px` }).observe(sentinel);
+  if (!manualPaging) {
+    new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) fillIfNeeded();
+    }, { rootMargin: `0px 0px ${LOOKAHEAD}px 0px` }).observe(sentinel);
+  }
 
   apply(state, { silent: true });
 

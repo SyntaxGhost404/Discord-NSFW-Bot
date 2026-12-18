@@ -40,6 +40,7 @@ export const TEXT = Object.freeze({
   close: 'Close',
   toTop: 'Back to top',
   retry: 'Try again',
+  more: 'Load more',
   end: 'End of list.',
   endOfResults: 'End of results.',
   albumEnd: 'End of album.',

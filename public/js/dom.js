@@ -104,7 +104,9 @@ export function containFocus(dialog) {
     const last = controls.at(-1) ?? dialog;
     if (!controls.includes(event.target) || event.target === (event.shiftKey ? first : last)) {
       event.preventDefault();
-      (event.shiftKey ? last : first).focus();
+      const target = event.shiftKey ? last : first;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
   });
 }

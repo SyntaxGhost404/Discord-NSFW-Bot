@@ -33,7 +33,7 @@ function each(node, action) {
 }
 
 export function startSquircles(root = document.body) {
-  if (nativeSquircles || resizer) return;
+  if (nativeSquircles || resizer || typeof ResizeObserver !== 'function' || typeof MutationObserver !== 'function') return;
   resizer = new ResizeObserver((entries) => {
     for (const entry of entries) {
       const box = entry.borderBoxSize?.[0];
