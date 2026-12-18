@@ -124,8 +124,8 @@ jobs:
          github.event_name == 'push' &&
          github.repository == 'SyntaxGhost404/Discord-NSFW-Bot' &&
          github.ref == 'refs/heads/cosplay-viewer-resilience' &&
-         github.event.before == '2e2a434b77eaf9ed1e5880162d8a8bd2f1a3b563' &&
-         github.event.head_commit.message == 'Verify Saved in production without republishing the Worker'))
+         github.event.before == '3d15c359fd424a6e8ac22922f3ce301635d39f71' &&
+         github.event.head_commit.message == 'Check Saved controls after the video player reports a missing stream'))
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
