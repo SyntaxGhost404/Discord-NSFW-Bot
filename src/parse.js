@@ -5,17 +5,16 @@ import { highestLevel } from '../public/js/quality.js';
 // and every URL handed to the browser must match one of the patterns below.
 
 // Album images and their resized copies (/p=160x200/, /p=305/).
-const ALBUM_IMAGE = /^(https:\/\/static\d*\.hentai-cosplay-xxx\.com\/upload\/\d{8}\/\d+\/\d+\/)(?:p=[0-9x]+\/)?(\d+\.(?:jpe?g|png|gif|webp))$/i;
+const ALBUM_IMAGE = /^(https:\/\/static\d*\.hentai-cosplay-xxx\.com\/upload\/\d{8}\/\d+\/\d+\/)(?:p=[0-9x]+\/)?(\d+\.(?:jpe?g|png|gif|webp|avif))$/i;
 // Full-size album images only.
-const ORIGINAL_IMAGE = /^(https:\/\/static\d*\.hentai-cosplay-xxx\.com\/upload\/\d{8}\/\d+\/\d+\/)(\d+\.(?:jpe?g|png|gif|webp))$/i;
-const VIDEO_IMAGE = /^(https:\/\/static\d*\.videos-uploader\.com\/video\/\d{4}\/\d{4}\/[A-Za-z0-9]+\/)(?:p=[0-9x]+\/)?(image-\d+\.(?:jpe?g|png|webp))$/i;
-const VIDEO_STREAM = /^https:\/\/video\d*\.videos-uploader\.com\/video\/\d{4}\/\d{4}\/[A-Za-z0-9]+\/[A-Za-z0-9_-]+\.m3u8$/;
+const ORIGINAL_IMAGE = /^(https:\/\/static\d*\.hentai-cosplay-xxx\.com\/upload\/\d{8}\/\d+\/\d+\/)(\d+\.(?:jpe?g|png|gif|webp|avif))$/i;
+const VIDEO_IMAGE = /^(https:\/\/static\d*\.videos-uploader\.com\/video\/\d{4}\/\d{4}\/[A-Za-z0-9]+\/)(?:p=[0-9x]+\/)?(image-\d+\.(?:jpe?g|png|webp|avif))$/i;
+const VIDEO_STREAM = /^https:\/\/video\d*\.videos-uploader\.com\/video\/\d{4}\/\d{4}\/[A-Za-z0-9]+\/[A-Za-z0-9_-]+\.m3u8(?:\?[^\s"'<>#]+)?$/;
 // Read HTML attributes as tokens. Whitespace, quotes and attribute order
 // change between source templates. Do not mistake data-src for src or pick
 // up attribute-like text inside another attribute's value.
-const ATTRIBUTE = /([^\s"'<>\/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>\x60]+))/g;
+const ATTRIBUTE = /(?:^|\s)([^\s"'<>\/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>\x60]+))/g;
 const STORY_IMAGE = /<amp-img(?=\s|>)[^>]*>/gi;
-const STORY_SRC = /\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
 const MAXIMUM_TITLE_LENGTH = 300;
 
 const NAMED_ENTITIES = Object.freeze({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' });
@@ -55,9 +54,17 @@ export function cleanText(fragment) {
 
 function attribute(tag, name) {
   for (const match of tag.matchAll(ATTRIBUTE)) {
-    if (match[1].toLowerCase() === name) return decodeEntities(match[2] ?? match[3] ?? match[4]);
+    if (match[1].toLowerCase() === name) {
+      const value = match[2] ?? match[3] ?? match[4];
+      return value.includes('&') ? decodeEntities(value) : value;
+    }
   }
   return null;
+}
+
+function asset(tag, name) {
+  const value = attribute(tag, name)?.trim();
+  return value?.startsWith('//') ? 'https:' + value : value;
 }
 
 function hasToken(tag, name, token) {
@@ -116,7 +123,7 @@ function mainList(html) {
 
 function itemLink(block) {
   for (const [tag] of block.matchAll(/<a\b[^>]*>/gi)) {
-    const href = attribute(tag, 'href');
+    const href = asset(tag, 'href')?.replace(/^https:\/\/hentai-cosplay-xxx\.com(?=\/)/i, '');
     const match = href?.match(/^\/(image|video)\/([a-z0-9_-]{1,320})\/?$/);
     if (match) return match;
   }
@@ -144,7 +151,7 @@ export function parseListing(html) {
       slug,
       title: cleanText(title) || cleanText(attribute(image, 'alt')) || slug.replace(/[-_]+/g, ' '),
       date: date ? `${date[1]}-${date[2].padStart(2, '0')}-${date[3].padStart(2, '0')}` : null,
-      cover: coverFor(kind, attribute(image, 'src')) ?? coverFor(kind, attribute(image, 'data-src')),
+      cover: coverFor(kind, asset(image, 'data-original')) ?? coverFor(kind, asset(image, 'data-src')) ?? coverFor(kind, asset(image, 'src')),
     });
   }
   const more = [...text.matchAll(/<link\b[^>]*>/gi)].some(([tag]) => hasToken(tag, 'rel', 'next') && attribute(tag, 'href'));
@@ -160,12 +167,12 @@ export function parseStory(html) {
   const content = text.slice(story.index + story[0].length);
   const end = content.search(/<\/amp-story\s*>/i);
   if (end < 0) return null;
-  let base = attribute(story[0], 'poster-portrait-src')?.match(ALBUM_IMAGE)?.[1] ?? null;
+  let base = asset(story[0], 'poster-portrait-src')?.match(ALBUM_IMAGE)?.[1] ?? null;
   const files = new Set();
   for (const [tag] of content.slice(0, end).matchAll(STORY_IMAGE)) {
-    // Keep the thousands-of-photos path to one attribute scan per image.
-    const src = tag.match(STORY_SRC);
-    const parts = (src?.[1] ?? src?.[2] ?? src?.[3])?.match(ORIGINAL_IMAGE);
+    const parts = asset(tag, 'src')?.match(ORIGINAL_IMAGE)
+      ?? asset(tag, 'data-original')?.match(ORIGINAL_IMAGE)
+      ?? asset(tag, 'data-src')?.match(ORIGINAL_IMAGE);
     if (!parts) continue;
     base ??= parts[1];
     if (parts[1] === base) files.add(parts[2]);
@@ -177,7 +184,8 @@ function videoStream(player, body) {
   const candidates = [player, ...Array.from(body.matchAll(/<source\b[^>]*>/gi), ([tag]) => tag)];
   const levels = [];
   for (const tag of candidates) {
-    const src = attribute(tag, 'src');
+    const direct = asset(tag, 'src');
+    const src = direct && VIDEO_STREAM.test(direct) ? direct : asset(tag, 'data-src');
     if (!src || !VIDEO_STREAM.test(src)) continue;
     const label = attribute(tag, 'data-res') ?? attribute(tag, 'res') ?? attribute(tag, 'data-quality') ?? attribute(tag, 'label') ?? '';
     const size = label.match(/(?:^|\b)(?:(\d{2,5})x)?(\d{3,5})p?(?:\b|$)/i);
@@ -196,7 +204,7 @@ export function parseVideo(html) {
   const content = text.slice(player.index + player[0].length);
   const end = content.search(/<\/?video\b/i);
   const stream = videoStream(player[0], end < 0 ? '' : content.slice(0, end));
-  const poster = coverFor('video', attribute(player[0], 'poster'))?.large ?? null;
+  const poster = coverFor('video', asset(player[0], 'poster'))?.large ?? null;
   const h1 = [...text.matchAll(/<h1\b[^>]*>/gi)].find(([tag]) => attribute(tag, 'id') === 'post_title');
   const heading = (h1 && text.slice(h1.index + h1[0].length).split(/<\/h1\s*>/i, 1)[0])
     ?? text.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/\s+-\s+Hentai Cosplay\s*$/i, '');

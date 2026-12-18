@@ -332,3 +332,25 @@ describe('upstream resilience', () => {
     expect(await (await get('/api/search?q=sample&page=5000')).json()).toMatchObject({ page: 5000, more: false });
   });
 });
+
+describe('refresh and metadata lifetimes', () => {
+  it('never reuses signed stream metadata and bypasses edge HTML on explicit retry', async () => {
+    const stream = 'https://video03.videos-uploader.com/video/2026/0101/ABC/original.m3u8?sig=fixture';
+    const calls = [];
+    site((request) => { calls.push(request.cache); return html(videoPage({ stream })); });
+    const response = await get('/api/video/demo', { headers: { 'Cache-Control': 'no-cache' } });
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect((await response.json()).stream).toBe(stream);
+    expect(calls).toEqual(['no-store']);
+  });
+
+  it('returns status and headers only for both valid and invalid HEAD requests', async () => {
+    site();
+    for (const [path, code] of [['/api/feed', 200], ['/api/feed?page=-1', 400], ['/api/no-such-route', 404]]) {
+      const response = await get(path, { method: 'HEAD' });
+      expect(response.status).toBe(code);
+      expect(response.body).toBeNull();
+      expect(response.headers.get('Content-Type')).toContain('application/json');
+    }
+  });
+});

@@ -37,6 +37,7 @@ const MAX_REDIRECTS = 3;
 // site never sticks.
 const LIST_TTL = 120;
 const ITEM_TTL = 86_400;
+const VIDEO_TTL = 600;
 const MISSING_TTL = 60;
 // The site lists 20 albums a page. For some searches it sends only a couple
 // a page while claiming thousands of results, a total that also changes
@@ -110,7 +111,7 @@ function sourceLocation(location, base) {
 
 async function upstream(url, ttl, refresh) {
   const signal = AbortSignal.timeout(UPSTREAM_TIMEOUT_MS);
-  const cache = refresh
+  const cache = refresh || ttl === 0
     ? { cache: 'no-store' }
     : { cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': ttl, 404: MISSING_TTL, '400-403': 0, '405-599': 0 } } };
   try {
@@ -214,9 +215,12 @@ async function route(url, refresh) {
       if (!album) unreadable('album', slug);
       return json({ slug, title: album.title, base: album.base, files: album.files }, 200, album.files.length > 0 ? ITEM_TTL : MISSING_TTL);
     }
-    const video = parseVideo(await upstream(videoUrl(slug), ITEM_TTL, refresh));
+    // Playback URLs may contain expiring signatures. A full retry always
+    // re-reads the page, and a signed URL never enters the browser cache.
+    const video = parseVideo(await upstream(videoUrl(slug), 0, refresh));
     if (!video) unreadable('video', slug);
-    return json({ slug, ...video }, 200, video.stream ? ITEM_TTL : MISSING_TTL);
+    const ttl = !video.stream ? MISSING_TTL : video.stream.includes('?') ? 0 : VIDEO_TTL;
+    return json({ slug, ...video }, 200, ttl);
   }
   throw new HttpError(404, 'not_found');
 }
@@ -228,14 +232,17 @@ export default {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return json({ error: 'method_not_allowed' }, 405, 0, { Allow: 'GET, HEAD' });
     }
+    let answer;
     try {
       const refresh = /\bno-cache\b/i.test(request.headers.get('Cache-Control') ?? '');
-      const answer = await route(url, refresh);
-      return request.method === 'HEAD' ? new Response(null, answer) : answer;
+      answer = await route(url, refresh);
     } catch (error) {
-      if (error instanceof HttpError) return json({ error: error.code }, error.status);
-      console.error(JSON.stringify({ message: 'Unexpected API error.', path: url.pathname, error: String(error?.stack ?? error) }));
-      return json({ error: 'internal' }, 500);
+      if (error instanceof HttpError) answer = json({ error: error.code }, error.status);
+      else {
+        console.error(JSON.stringify({ message: 'Unexpected API error.', path: url.pathname, error: String(error?.stack ?? error) }));
+        answer = json({ error: 'internal' }, 500);
+      }
     }
+    return request.method === 'HEAD' ? new Response(null, answer) : answer;
   },
 };

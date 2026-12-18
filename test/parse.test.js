@@ -194,3 +194,28 @@ describe('equivalent source markup and original media', () => {
     expect(parseVideo(other + '<video></video>').stream).toBeNull();
   });
 });
+
+describe('media markup changes', () => {
+  it('accepts absolute site links and prefers genuine full assets over placeholders', () => {
+    const card = item({ slug: 'new-markup', title: 'Test', image: FOLDER + 'p=160x200/9.webp' })
+      .replaceAll('href="/image/', 'href="https://hentai-cosplay-xxx.com/image/')
+      .replace('<img ', `<img data-original="${FOLDER.replace('https:', '')}9.avif" `);
+    const [parsed] = parseListing(listingPage({ items: [card] })).items;
+    expect(parsed.cover.large).toBe(FOLDER + '9.avif');
+    expect(parsed.cover.small).toBe(parsed.cover.large);
+  });
+
+  it('reads lazy originals and ignores src-like text inside a quoted attribute', () => {
+    const html = storyPage({ images: [FOLDER + 'p=305/1.jpg'] })
+      .replace('<amp-img ', `<amp-img alt='Fake src="${FOLDER}9.jpg"' data-src="${FOLDER}1.avif" `);
+    expect(parseStory(html).files).toEqual(['1.avif']);
+  });
+
+  it('preserves the complete signature on the highest declared stream', () => {
+    const folder = '//video03.videos-uploader.com/video/2026/1231/Ab123/';
+    const video = `<video id="video_1"><source src="${folder}hd.m3u8" label="1080p">
+      <source data-src="${folder}original.m3u8?exp=123&amp;sig=ABC" label="4K"></video>`;
+    expect(parseVideo(video).stream).toBe('https:' + folder + 'original.m3u8?exp=123&sig=ABC');
+    expect(parseVideo(video.replaceAll('videos-uploader.com', 'videos-uploader.com.example')).stream).toBeNull();
+  });
+});
