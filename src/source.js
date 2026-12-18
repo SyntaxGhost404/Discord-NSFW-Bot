@@ -23,7 +23,7 @@ export const SORTS = Object.freeze({
 
 export const RANGES = Object.freeze(['day', 'week', 'month', 'year']);
 export const MAXIMUM_PAGE = 5_000;
-export const MAXIMUM_QUERY_LENGTH = 80;
+export { MAXIMUM_QUERY_LENGTH, normalizeQuery } from '../public/js/query.js';
 const SLUG = /^[a-z0-9_-]{1,320}$/;
 
 export function isSlug(value) {
@@ -53,12 +53,4 @@ export function albumUrl(slug) {
 
 export function videoUrl(slug) {
   return `${ORIGIN}/video/${slug}/`;
-}
-
-export function normalizeQuery(value) {
-  return String(value ?? '')
-    .replace(/[\u0000-\u001f\u007f]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, MAXIMUM_QUERY_LENGTH);
 }

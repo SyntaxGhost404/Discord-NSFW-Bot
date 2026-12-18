@@ -137,6 +137,14 @@ describe('search', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it('encodes only complete characters after truncating a long search', async () => {
+    const calls = site();
+    const prefix = 'a'.repeat(79);
+    const response = await get('/api/search?q=' + encodeURIComponent(prefix + '\u{20000}'));
+    expect(response.status).toBe(200);
+    expect(calls[0].url).toBe(SITE + '/search/keyword/' + prefix + '/');
+  });
+
   it('answers an empty list when nothing matches', async () => {
     site(() => html(listingPage({ title: 'zzqq Search Results', main: false })));
     expect(await (await get('/api/search?q=zzqq')).json()).toEqual({ page: 1, items: [], more: false, total: 0, state: 'empty', limited: false });

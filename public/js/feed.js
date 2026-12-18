@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { MAXIMUM_QUERY_LENGTH, normalizeQuery } from './query.js';
 import { clear, h, reducedMotion } from './dom.js';
 import { icon } from './icons.js';
 import { mark } from './mark.js';
@@ -11,7 +12,6 @@ const COVER_SIZES = '(min-width: 1280px) 248px, (min-width: 960px) 24vw, (min-wi
 // Start loading the next page this far before the end of the list.
 const LOOKAHEAD = 1600;
 const SKELETONS = 8;
-const MAXIMUM_QUERY = 80;
 // Covers that fail, with none loading, before the feed says the image server
 // is refusing them.
 const COVERS_DOWN = 6;
@@ -26,7 +26,7 @@ const LIMITED_STALE_PAGES = 6;
 
 export function readFeedState(search) {
   const params = new URLSearchParams(search);
-  const q = (params.get('q') ?? '').replace(/\s+/g, ' ').trim().slice(0, MAXIMUM_QUERY);
+  const q = normalizeQuery(params.get('q'));
   if (q) return { q, sort: 'recent', range: 'all' };
   const sort = Object.hasOwn(SORT_LABELS, params.get('sort') ?? '') ? params.get('sort') : 'recent';
   const range = RANGED_SORTS.has(sort) && Object.hasOwn(RANGE_LABELS, params.get('range') ?? '') ? params.get('range') : 'all';
@@ -142,7 +142,7 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
         autocomplete: 'off',
         autocapitalize: 'none',
         spellcheck: 'false',
-        maxlength: String(MAXIMUM_QUERY),
+        maxlength: String(MAXIMUM_QUERY_LENGTH),
       });
       const clearButton = h('button', { class: 'search-clear', type: 'button', 'aria-label': TEXT.clear, hidden: !state.q }, icon('close', 18));
       input.addEventListener('input', () => {
@@ -157,7 +157,7 @@ export function createFeed({ initial, onOpen, onPickSort, onStateChange }) {
         h('label', { class: 'search-field sq' }, icon('search', 18), input, clearButton));
       form.addEventListener('submit', (event) => {
         event.preventDefault();
-        const q = input.value.replace(/\s+/g, ' ').trim();
+        const q = normalizeQuery(input.value);
         input.blur();
         if (q) apply({ q, sort: 'recent', range: 'all' });
         else closeSearch();

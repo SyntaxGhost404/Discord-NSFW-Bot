@@ -14,6 +14,17 @@ describe('feed address', () => {
     expect(readFeedState(`?q=${'a'.repeat(200)}`).q).toHaveLength(80);
   });
 
+  it('does not split a supplementary Unicode character at the search limit', () => {
+    const pair = '\u{20000}';
+    for (const length of [78, 79]) {
+      const prefix = 'a'.repeat(length);
+      const query = readFeedState('?q=' + encodeURIComponent(prefix + pair)).q;
+      expect(query).toBe(length === 78 ? prefix + pair : prefix);
+      expect(decodeURIComponent(encodeURIComponent(query))).toBe(query);
+    }
+    expect(readFeedState('?q=abc%00def').q).toBe('abc def');
+  });
+
   it('writes the shortest address and reads it back', () => {
     const states = [
       { q: '', sort: 'recent', range: 'all' },
