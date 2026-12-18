@@ -1,0 +1,69 @@
+// Optional deployment check with an ordinary Chrome session. Use actual
+// browser GETs, keep the default headers and report only aggregate results.
+// No screenshots, response bodies, browser profiles or media URLs are saved.
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+
+const target = new URL(process.argv[2]);
+const preview = target.origin === 'http://127.0.0.1:8787';
+if (!preview && !/^https:\/\/cosplay-viewer\.[a-z0-9-]+\.workers\.dev$/.test(target.origin)) throw new Error('Unexpected viewer host');
+const browser = await chromium.launch({ channel: 'chrome' });
+const statuses = { image: new Set(), poster: new Set(), playlist: new Set() };
+const results = {};
+let errors = 0;
+let resized = false;
+try {
+  const page = await browser.newPage({ viewport: { width: 390, height: 760 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(30_000);
+  page.on('pageerror', () => { errors += 1; });
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname.includes('/p=')) resized = true;
+  });
+  page.on('response', (response) => {
+    const { hostname, pathname } = new URL(response.url());
+    if (hostname.endsWith('.hentai-cosplay-xxx.com')) statuses.image.add(response.status());
+    if (hostname.endsWith('.videos-uploader.com')) {
+      if (pathname.endsWith('.m3u8')) statuses.playlist.add(response.status());
+      if (/image-\d+\./.test(pathname)) statuses.poster.add(response.status());
+    }
+  });
+  async function inspectImage(selector) {
+    await page.waitForFunction((css) => {
+      const frame = document.querySelector(css);
+      return frame?.classList.contains('failed') || frame?.querySelector('img')?.naturalWidth > 0;
+    }, selector, { timeout: 14_000 }).catch(() => {});
+    return page.locator(selector).first().evaluate((node) => {
+      const image = node.querySelector('img');
+      return image?.naturalWidth ? [image.naturalWidth, image.naturalHeight] : node.classList.contains('failed') ? 'unavailable' : 'pending';
+    });
+  }
+  await page.goto(target.href, { waitUntil: 'domcontentloaded' });
+  await page.locator('.gate .btn-primary').click();
+  const card = page.locator('a.card[href^="/album/"]').first();
+  await card.waitFor();
+  results.cover = await inspectImage('.card .cover');
+  await card.click();
+  await page.locator('button.photo').first().waitFor();
+  results.photo = await inspectImage('button.photo');
+  await page.locator('.detail-bar button').click();
+  await page.locator('.detail').waitFor({ state: 'detached' });
+  await page.goto(new URL('/?sort=videos', target).href, { waitUntil: 'domcontentloaded' });
+  const clip = page.locator('a.card[href^="/video/"]').first();
+  await clip.waitFor();
+  results.poster = await inspectImage('.card .cover');
+  await clip.click();
+  await page.locator('.video-body').waitFor();
+  await page.waitForFunction(() => document.querySelector('video')?.videoWidth > 0 || document.querySelector('.video-body .notice'), null, { timeout: 35_000 });
+  results.video = await page.evaluate(() => {
+    const player = document.querySelector('video');
+    return player?.videoWidth ? [player.videoWidth, player.videoHeight]
+      : document.querySelector('.stream-actions a') ? 'original link available' : 'no stream';
+  });
+  console.log('Chrome media results', JSON.stringify(results));
+  console.log('Chrome CDN responses', JSON.stringify(Object.fromEntries(Object.entries(statuses).map(([kind, codes]) => [kind, [...codes]]))));
+  console.log('Page errors', errors, 'Resized requests', resized);
+  assert.equal(errors, 0);
+  assert.equal(resized, false);
+} finally {
+  await browser.close();
+}

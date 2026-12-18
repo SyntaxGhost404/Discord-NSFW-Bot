@@ -151,7 +151,10 @@ value in browser code.
 Run `npm run smoke -- https://cosplay-viewer.<subdomain>.workers.dev`
 with the published address to verify the release. The remote check includes
 all eleven feed orders, search, pagination, a weekly ranking and sample
-album and video metadata. Direct CDN HEAD results are reported separately.
+album and video metadata. Direct CDN HEAD results are reported separately. With Chrome installed,
+`node scripts/live-browser.mjs <viewer-url>` opens the published feed,
+a sample album and a video in a fresh browser session. It reports response
+status codes and decoded dimensions without recording the media.
 
 ## Design notes
 
