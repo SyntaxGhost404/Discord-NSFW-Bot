@@ -65,7 +65,10 @@ function fixtures() {
   globalThis.fetch = upstream;
   const intercept = async (route) => {
     const request = route.request();
-    const { origin, pathname, href } = new URL(request.url());
+    const { origin, pathname, href, protocol } = new URL(request.url());
+    // WebKit can route internal blob URLs as media requests. They resolve
+    // inside this browser context and are never requests for a static file.
+    if (protocol === 'blob:' && origin === site) return route.continue();
     if (origin === site) {
       if (pathname.startsWith('/api/')) {
         calls.push({ href, headers: request.headers() });
@@ -74,7 +77,7 @@ function fixtures() {
       }
       const file = request.isNavigationRequest() ? '/index.html' : pathname;
       if (file === '/favicon.ico') return route.fulfill({ status: 204 });
-      assert.ok(Object.hasOwn(types, extname(file)) && !file.includes('..'), file);
+      assert.ok(Object.hasOwn(types, extname(file)) && !file.includes('..'), 'Unknown ' + request.resourceType() + ' asset ' + file);
       return route.fulfill({ body: await readFile('public' + file), contentType: types[extname(file)], headers });
     }
     if (origin === IMAGE_HOST || origin === VIDEO_HOST) {
@@ -106,7 +109,7 @@ async function scenario(browser, name, options, run) {
   const page = await context.newPage();
   page.setDefaultTimeout(12_000);
   page.setDefaultNavigationTimeout(25_000);
-  page.on('pageerror', (error) => fx.errors.push(String(error.stack || error)));
+  page.on('pageerror', (error) => fx.errors.push(String(error.message) + ' ' + String(error.stack || '')));
   await page.route('**/*', fx.route);
   const visible = (selector) => page.locator(selector).first().waitFor({ state: 'visible' });
   const gone = (selector) => page.locator(selector).waitFor({ state: 'detached' });
@@ -226,6 +229,12 @@ async function suite(engine) {
       await page.getByRole('button', { name: 'This month' }).tap();
       await visible('.card');
       assert.equal(page.url(), site + '/?sort=likes&range=month');
+      await page.goForward();
+      await visible('.sheet.open');
+      assert.equal(page.url(), site + '/?sort=likes&range=month');
+      assert.equal(await page.locator('.sheet [aria-pressed=true]').textContent(), 'Most liked');
+      await page.goBack();
+      await gone('.sheet');
       await page.locator('[aria-label=Search]').tap();
       const input = page.locator('.search-input');
       const search = async (q) => { await input.fill(q); await input.press('Enter'); };
@@ -273,6 +282,12 @@ async function suite(engine) {
       await page.goBack();
       await gone('.lightbox');
       await focused('.photo[data-index="1"]');
+      for (const index of [200, 550, 900, 1200, 1450]) {
+        await page.locator('.photo').nth(index).focus();
+        await visible(`.photo.loaded[data-index="${index}"]`);
+        assert.ok(await page.locator('.photo img').count() < 60);
+      }
+      await page.waitForFunction(() => !document.querySelector('.photo[data-index="0"] img'));
       await page.locator('.photo').last().focus();
       await visible('.photo.loaded[data-index="1625"]');
       await page.keyboard.press('Enter');

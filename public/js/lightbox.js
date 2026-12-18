@@ -26,9 +26,11 @@ export function openLightbox({ base, files, index, requestClose, onChange }) {
   // A photo that fails shows so, and loads again on a tap.
   const makeImage = (slide) => {
     const image = h('img', { alt: '', decoding: 'async', draggable: 'false', referrerpolicy: 'no-referrer' });
-    image.addEventListener('load', () => slide.element.classList.remove('failed'));
+    image.addEventListener('load', () => {
+      if (slide.image === image) slide.element.classList.remove('failed');
+    });
     image.addEventListener('error', () => {
-      if (image.getAttribute('src')) slide.element.classList.add('failed');
+      if (slide.image === image && image.getAttribute('src')) slide.element.classList.add('failed');
     });
     return image;
   };
@@ -78,7 +80,13 @@ export function openLightbox({ base, files, index, requestClose, onChange }) {
     const { image } = centerSlide();
     image.classList.toggle('animate', Boolean(animate) && !reducedMotion());
     image.style.transform = zoom.scale === 1 && zoom.x === 0 && zoom.y === 0 ? '' : `translate3d(${zoom.x}px, ${zoom.y}px, 0) scale(${zoom.scale})`;
-    root.classList.toggle('zoomed', zoom.scale > 1.01);
+    const zoomed = zoom.scale > 1.01;
+    root.classList.toggle('zoomed', zoomed);
+    if (zoomed && (document.activeElement === previousButton || document.activeElement === nextButton)) {
+      closeButton.focus({ preventScroll: true });
+    }
+    previousButton.inert = zoomed;
+    nextButton.inert = zoomed;
   }
 
   // How far a zoomed photo may move before its edge leaves the screen edge.
@@ -138,8 +146,12 @@ export function openLightbox({ base, files, index, requestClose, onChange }) {
     applyZoom(false);
     setTrack(0, false);
     counter.textContent = `${current + 1} / ${count}`;
+    const focus = document.activeElement;
     previousButton.hidden = current === 0;
     nextButton.hidden = current === count - 1;
+    if ((focus === previousButton && previousButton.hidden) || (focus === nextButton && nextButton.hidden)) {
+      closeButton.focus({ preventScroll: true });
+    }
     onChange?.(current);
   }
 
@@ -368,6 +380,10 @@ export function openLightbox({ base, files, index, requestClose, onChange }) {
     zoom = clampZoom(zoom);
     applyZoom(false);
   };
+  const recover = () => {
+    for (const slide of slides) if (slide.element.classList.contains('failed')) reload(slide);
+  };
+  addEventListener('online', recover);
   addEventListener('resize', onResize);
 
   containFocus(root);
@@ -387,6 +403,7 @@ export function openLightbox({ base, files, index, requestClose, onChange }) {
       root.inert = true;
       clearTimeout(tapTimer);
       removeEventListener('resize', onResize);
+      removeEventListener('online', recover);
       root.classList.remove('open');
       await settle(root, 250);
       root.remove();

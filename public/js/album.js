@@ -42,7 +42,6 @@ export function createAlbumView({ slug, summary, onBack, onOpenPhoto }) {
 
   function attachImage(frame, index, eager) {
     if (disposed || frame.firstChild) return;
-    pendingImages?.unobserve(frame);
     const image = h('img', {
       alt: '',
       decoding: 'async',
@@ -52,21 +51,32 @@ export function createAlbumView({ slug, summary, onBack, onOpenPhoto }) {
       draggable: 'false',
     });
     image.addEventListener('load', () => {
-      if (disposed) return;
+      if (disposed || image.parentNode !== frame) return;
       if (image.naturalWidth && image.naturalHeight) frame.style.aspectRatio = `${image.naturalWidth} / ${image.naturalHeight}`;
       frame.classList.add('loaded');
       watch.loaded();
     }, { once: true });
     image.addEventListener('error', () => {
-      if (disposed) return;
+      if (disposed || image.parentNode !== frame) return;
+      pendingImages?.unobserve(frame);
       image.remove();
       frame.classList.add('failed');
       frame.setAttribute('aria-label', `${label(index)}. ${TEXT.photoMissing} ${TEXT.tapToRetry}`);
       frame.append(icon('missing', 28), h('span', { class: 'photo-note' }, TEXT.photoMissing), h('span', { class: 'photo-hint' }, TEXT.tapToRetry));
       watch.failed();
     }, { once: true });
-    image.src = album.base + album.files[index];
     frame.append(image);
+    image.src = album.base + album.files[index];
+  }
+
+  function detachImage(frame) {
+    // Keep the measured ratio and the button. Long scrolling sessions must
+    // not retain every full-resolution decoder and in-flight request.
+    const image = frame.firstElementChild;
+    if (image?.tagName !== 'IMG') return;
+    image.remove();
+    image.removeAttribute('src');
+    frame.classList.remove('loaded');
   }
 
   function label(index) {
@@ -78,6 +88,7 @@ export function createAlbumView({ slug, summary, onBack, onOpenPhoto }) {
     frame.classList.remove('failed');
     frame.setAttribute('aria-label', label(index));
     clear(frame);
+    pendingImages?.observe(frame);
     attachImage(frame, index, true);
   }
 
@@ -98,8 +109,8 @@ export function createAlbumView({ slug, summary, onBack, onOpenPhoto }) {
 
   function photo(index) {
     const frame = h('button', { class: 'photo sq', type: 'button', 'aria-label': label(index), dataset: { index } });
-    if (pendingImages && index >= EAGER_PHOTOS) pendingImages.observe(frame);
-    else attachImage(frame, index, index < EAGER_PHOTOS);
+    pendingImages?.observe(frame);
+    if (!pendingImages || index < EAGER_PHOTOS) attachImage(frame, index, index < EAGER_PHOTOS);
     return h('li', { class: 'photo-cell' }, frame);
   }
 
@@ -116,8 +127,9 @@ export function createAlbumView({ slug, summary, onBack, onOpenPhoto }) {
     if (album.files.length > 100 && typeof IntersectionObserver === 'function') {
       pendingImages = new IntersectionObserver((entries) => {
         for (const { target, isIntersecting } of entries) {
-          if (!isIntersecting || disposed) continue;
-          if (target.classList.contains('failed')) retryImage(target);
+          if (disposed) return;
+          if (!isIntersecting) detachImage(target);
+          else if (target.classList.contains('failed')) retryImage(target);
           else attachImage(target, Number(target.dataset.index), false);
         }
       }, { root: element, rootMargin: '1600px 0px' });

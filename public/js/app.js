@@ -173,7 +173,13 @@ function start() {
     document.documentElement.classList.toggle('locked', route.kind !== 'feed' || Boolean(state.overlay));
     if (detail && !sameDetail) closeDetail();
     if (route.kind === 'feed') {
-      if (feed) feed.setActive(true);
+      // Forward can reopen a sheet created before the previous pick.
+      // The feed beneath it may have a newer sort, range or search.
+      if (feed && state.overlay === 'sort' && !sameFeed(feed.state, route.state)) {
+        route.state = feed.state;
+        history.replaceState(state, '', feedPath(route.state));
+      }
+      if (feed && !state.overlay) feed.setActive(true);
       ensureFeed(route.state);
       if (state.overlay === 'sort') showSort();
     } else {
@@ -183,6 +189,12 @@ function start() {
     }
     feed?.setActive(route.kind === 'feed' && !state.overlay);
   }
+
+  addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || !detail || overlay || history.state?.overlay) return;
+    event.preventDefault();
+    back();
+  });
 
   addEventListener('popstate', () => {
     const then = afterBack;
