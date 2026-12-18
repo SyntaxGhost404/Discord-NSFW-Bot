@@ -46,3 +46,42 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps ${{ matrix.engine }}
       - run: npm run test:browser -- ${{ matrix.engine }}
+
+  preview:
+    if: github.event_name == 'push' && github.event.head_commit.message == 'Verify the source contract on a temporary Workers preview'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - id: target
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/cloudflare.mjs
+      - name: Inspect the source via remote dev
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ steps.target.outputs.account }}
+        run: |
+          ./node_modules/.bin/wrangler dev scripts/source-check.mjs --remote --ip 127.0.0.1 --port 8787 > "$RUNNER_TEMP/preview.log" 2>&1 &
+          runner=$!
+          trap 'kill "$runner" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 35); do
+            if ! kill -0 "$runner" 2>/dev/null; then
+              grep -E 'ERROR|code:|WARN' "$RUNNER_TEMP/preview.log" | head -8 || true
+              exit 1
+            fi
+            if curl --max-time 5 -fs -o /dev/null http://127.0.0.1:8787/; then break; fi
+            sleep 2
+          done
+          curl --max-time 70 -fsS -o "$RUNNER_TEMP/report.json" http://127.0.0.1:8787/api/check
+          node -e "const data=require(process.env.RUNNER_TEMP+'/report.json'); console.log('Source sample', JSON.stringify(data));"
